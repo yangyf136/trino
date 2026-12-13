@@ -937,6 +937,12 @@ public class TestStringFunctions
 
         assertThat(assertions.function("strpos", "'\u4FE1\u5FF5,\u7231,\u5E0C\u671B'", "'nice'", "-1"))
                 .isEqualTo(0L);
+
+        assertThat(assertions.function("strpos", "'abc/xyz/foo/bar'", "'/'", "BIGINT '-9223372036854775808'"))
+                .isEqualTo(0L);
+
+        assertThat(assertions.function("strpos", "'abc'", "''", "BIGINT '-9223372036854775808'"))
+                .isEqualTo(1L);
     }
 
     @Test
@@ -1082,6 +1088,14 @@ public class TestStringFunctions
                 .binding("length", "3"))
                 .hasType(createVarcharType(4))
                 .isEqualTo("end");
+
+        assertThat(assertions.function("substr", "'abcde'", "-1", "2147483647"))
+                .hasType(createVarcharType(5))
+                .isEqualTo("e");
+
+        assertThat(assertions.function("substr", "'abcde'", "-3", "2147483647"))
+                .hasType(createVarcharType(5))
+                .isEqualTo("cde");
     }
 
     @Test
