@@ -183,7 +183,8 @@ WHERE i_manager_id = 1;
 | 范围 | 代码或归档提交 | 实际结论 | 证据位置 |
 | --- | --- | --- | --- |
 | 0.1 原生对照 | `aac4ddd3ecab`（归档） | 报告记录 S01–S09 通过，本次未重跑 | `docs/phase0/runs/20261209T144506Z/report.md`，按[基线命令](#baseline)读取 |
-| P1-PREP 文档基线 | [文档首次提交](progress.md#handoff) | 本地文档检查通过，未验证远端 CI | 见下方 P1-00-01 记录，仅覆盖文档 |
+| P1-PREP 文档基线 | `ba9150705165` → `de89d841e17c` → `b7e30ef33426` | 本地已集成，负责人批准该次文档合入的 CI 例外 | [交接及 Git 复核](progress.md#handoff)，下方 P1-00-01 记录仅覆盖文档 |
+| P1-PREP 原生基线 | `b7e30ef33426` | 474 通过、5 跳过、0 失败、0 错误 | [20261213T092856Z](#prep-t0)，不计作 1.1 功能验收 |
 | 1.1 M01–M03 | — | 未验证 | — |
 | 1.2 M04–M07 | — | 未验证 | — |
 | 1.3 M08–M11 | — | 未验证 | — |
@@ -197,7 +198,42 @@ WHERE i_manager_id = 1;
 | --- | --- | --- | --- | --- | --- | --- |
 | P1-00-01 / 2026-12-13 | P1-PREP 文档 | `dbe38e991110` 上的本地草稿与方案 C 文档 | `./mvnw -o -f docs/pom.xml test -B -ntp` | 改前、改后均为 0。84 个保留标识符及 Thrift IDL 校验通过，无 JUnit 用例 | 文档模块结果一致，未执行 T0 或 T01–T10 | 根 POM 未启用 `docs`，`-pl docs` 选取失败，改用独立 POM。管理文档另行检查，见下文 |
 
-**P1-00-01 管理文档检查**　逐一解析五份 Markdown 的相对路径、章节锚点和源码行号，核对[模块台账](progress.md#deps)与[附录 A](design-v1.md#mapping)双向关系。18 个模块、42 个映射编号共 85 组对应，差异为 0。28 条模块依赖均指向前序模块。3 个 Bash 代码块分别执行 `bash -n`，退出码均为 0。此项只检查脚本语法。远端和新工作树复验见[遗留事项](progress.md#issues)。
+**P1-00-01 管理文档检查**　逐一解析五份 Markdown 的相对路径、章节锚点和源码行号，核对[模块台账](progress.md#deps)与[附录 A](design-v1.md#mapping)双向关系。18 个模块、42 个映射编号共 85 组对应，差异为 0。28 条模块依赖均指向前序模块。3 个 Bash 代码块分别执行 `bash -n`，退出码均为 0。此项只检查脚本语法。远端和独立检出复验见[遗留事项](progress.md#issues)。
+
+<a id="prep-t0"></a>
+
+### 4.1　P1-01 准入复核 · 20261213T092856Z
+
+**范围**　2026-12-13，提交 `b7e30ef33426`，Trino `485-SNAPSHOT`，Temurin 25.0.4，Maven 3.9.16，Docker 29.10.1。MySQL 8.0.41（arm64）镜像为 `mysql@sha256:bf577825b52ab281d6281fb281eabbfdc73507eda8f2c2745790251533ef0306`。本轮只验证改造前的原生行为，未执行托管功能 T01、T02。
+
+**复现与证据**　取[第 3.1 节](#verification)第一组命令的六个模块和 13 个测试类，按原顺序分别用逗号连接为 `M`、`T`。本地日志保存在 `target/p1-01-review/20261213T092856Z/`，含命令、提交、起止时间及退出码。构建产物未入库。
+
+| 轮次与日志 | 执行命令 | 退出码及结果 |
+| --- | --- | --- |
+| `T0-01.log` | `./mvnw -pl "$M" -am -Dtest="$T" -Dsurefire.failIfNoSpecifiedTests=false test -B -ntp -fae` | 1。六个构建依赖模块无匹配用例，目标类未执行 |
+| `T0-02.log` | 同上，另加 `-DfailIfNoTests=false` | 1。Airbase 430 的 Surefire 配置固定了 `failIfNoTests=true`，仍在依赖模块停止，目标类未执行 |
+| `prerequisites.log` | `./mvnw -pl "$M" -am test-compile -B -ntp` | 0。52 个模块编译完成。后续仅在目标模块运行测试，移除两项空匹配参数 |
+| `T0-03.log` | `./mvnw -pl "$M" -Dtest="$T" test -B -ntp -fae` | 1。前四个模块报告 453 例，0 失败、0 错误、1 跳过。`trino-tests` 要求重新打包 JDBC 驱动，MySQL 模块未执行 |
+| `jdbc-package.log` | `./mvnw -pl client/trino-jdbc package -DskipTests -B -ntp` | 0。仅按[构建说明](../../.github/DEVELOPMENT.md#building)生成依赖包，不计入通过数 |
+| `T0-04.log` | 完整重跑 T0-03 命令，不带跳过参数 | 0。六个模块全部构建成功，核对本轮生成的 13 份 Surefire XML，未累加早期轮次 |
+
+**T0-04 实测**　各模块的原始报告为 `target/surefire-reports/TEST-*.xml`。运行目录的 `T0-summary.json` 记录各测试类的结果、报告路径与 SHA-256。下表按 Surefire 口径统计，总数包含跳过项。
+
+| 模块 | 测试类 | 总数 | 通过 | 跳过 | 失败 / 错误 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `core/trino-main` | 5 | 323 | 322 | 1 | 0 / 0 |
+| `lib/trino-plugin-toolkit` | 1 | 1 | 1 | 0 | 0 / 0 |
+| `plugin/trino-base-jdbc` | 3 | 128 | 128 | 0 | 0 / 0 |
+| `plugin/trino-mysql` | 2 | 23 | 19 | 4 | 0 / 0 |
+| `plugin/trino-lakehouse` | 1 | 1 | 1 | 0 | 0 / 0 |
+| `testing/trino-tests` | 1 | 3 | 3 | 0 | 0 / 0 |
+| **合计** | **13** | **479** | **474** | **5** | **0 / 0** |
+
+**跳过项与证据边界**　五项均来自改造前的测试源码。复跑时逐项对照，不能仅比较总数。
+
+- [TestAnalyzer.testInWithNumericTypes](../../core/trino-main/src/test/java/io/trino/sql/analyzer/TestAnalyzer.java#L3253) 标有 `@Disabled`，注释指出数值类型拓宽待支持。
+- MySQL 统计测试基类在 [testAverageColumnLength](../../plugin/trino-mysql/src/test/java/io/trino/plugin/mysql/BaseTestMySqlTableStatisticsTest.java#L237) 中说明未报告平均列长，[testPartitionedTable](../../plugin/trino-mysql/src/test/java/io/trino/plugin/mysql/BaseTestMySqlTableStatisticsTest.java#L244) 标明未实现，[testMaterializedView](../../plugin/trino-mysql/src/test/java/io/trino/plugin/mysql/BaseTestMySqlTableStatisticsTest.java#L273) 调用 `abort("")`，未给出明确原因。
+- [testNotAnalyzed](../../plugin/trino-mysql/src/test/java/io/trino/plugin/mysql/TestMySqlTableStatisticsMySql8Histograms.java#L90) 因 MySQL 8 自动计算统计主动中止。此次容器测试不能证明当前 `item.i_manager_id` 原生 NDV 缺失，也未验证 W、R、X 的真实权限。
 
 <a id="final"></a>
 
