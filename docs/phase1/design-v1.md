@@ -576,14 +576,14 @@ flowchart TB
 
 ### A.1　拟新增的源文件、类型与数据库对象
 
-新增路径尚无对应文件，因此列出规划路径和符号，不给不存在的文件创建链接。`Target`、`K` 是正文的契约简称，分别对应 `ManagedStatisticsTarget`、`ScopeKey`。
+步骤 1.1 已落地的文件、符号与提交见[代码清单](../P1-01.md)。后续步骤列出规划路径和符号。`Target`、`K` 是正文的契约简称，分别对应 `ManagedStatisticsTarget`、`ScopeKey`。
 
 | 编号 | 拟新增位置 | 类、函数或对象 | 责任与核对要点 | 模块 · 测试 |
 | --- | --- | --- | --- | --- |
-| <a id="n01"></a>**N01** | `S/connector/ManagedStatisticsTarget.java` | `ManagedStatisticsTarget`，内部列描述 `ColumnBinding` | SPI 值对象，携带逻辑名、远端名分量、整表标识和原列与当前句柄的绑定。只给协调端使用，核心不导入 MySQL 类 | [M01](#m01) · [T01](#t01) |
-| <a id="n02"></a>**N02** | `Y/MySqlMetadata.java` | `MySqlMetadata extends DefaultJdbcMetadata`，`getManagedStatisticsTarget`、`getStatisticsCollectionMetadata` | 按句柄确认 M01、M13 资格，托管目标返回 `ConnectorAnalyzeMetadata`。未显式请求时委托父类，保留不支持行为。采集目标不替换 JDBC 扫描句柄 | [M01](#m01) [M10](#m10) [M13](#m13) [M16](#m16) · [T01](#t01) [T03](#t03) [T04](#t04) [T05](#t05) [T06](#t06) [T08](#t08) |
+| <a id="n01"></a>**N01** | `S/connector/ManagedStatisticsTarget.java` | `ManagedStatisticsTarget`，内部列描述 `ColumnBinding` | SPI 值对象，携带逻辑名、远端名分量、整表范围和原列与当前句柄的绑定。只给协调端使用，核心不导入 MySQL 类 | [M01](#m01) · [T01](#t01) |
+| <a id="n02"></a>**N02** | `Y/MySqlMetadata.java` | `MySqlMetadata extends DefaultJdbcMetadata`，1.1 已实现 `getManagedStatisticsTarget`、`baseColumnNames`，后续增加 `getStatisticsCollectionMetadata` | 1.1 使用独立的源端列核验，避免逻辑名称缓存错配。后续按句柄确认 M13 资格，托管目标返回 `ConnectorAnalyzeMetadata`。未显式请求时委托父类，保留不支持行为。采集目标不替换 JDBC 扫描句柄 | [M01](#m01) [M10](#m10) [M13](#m13) [M16](#m16) · [T01](#t01) [T03](#t03) [T04](#t04) [T05](#t05) [T06](#t06) [T08](#t08) |
 | <a id="n03"></a>**N03** | `G/managedstats/ManagedStatisticsScope.java` | `load`、`resolve`、`keyFor`，内部 `Scope`、`ScopeKey` | 加载管理员清单，完成身份、策略、对象和版本比对，统一构造 K。用拒用原因区分缺映射、失效和代理未知 | [M02](#m02) [M03](#m03) · [T02](#t02) |
-| <a id="n04"></a>**N04** | `G/managedstats/ManagedStatisticsConfig.java` | `setEnabled`、`setReadEnabled`、`setScopeFile`、`setJdbcUrl`、`setReadTimeout`、`setWriteTimeout`、`setDiagnosticsEnabled` | 托管总开关、读取及诊断开关默认关。绑定映射路径、独立库、预算。凭据引用环境密钥。仅部署到 coordinator，参数名为提议 | [M02](#m02) [M11](#m11) [M12](#m12) · [T02](#t02) [T05](#t05) [T06](#t06) [T07](#t07) |
+| <a id="n04"></a>**N04** | `G/managedstats/ManagedStatisticsConfig.java` | 1.1 已实现 `setEnabled`、`setClusterId`、`setScopeFile`，后续增加 `setReadEnabled`、`setJdbcUrl`、`setReadTimeout`、`setWriteTimeout`、`setDiagnosticsEnabled` | 托管总开关、读取及诊断开关默认关。绑定映射路径、独立库、预算。凭据引用环境密钥。仅部署到 coordinator，参数名为提议 | [M02](#m02) [M11](#m11) [M12](#m12) · [T02](#t02) [T05](#t05) [T06](#t06) [T07](#t07) |
 | <a id="n05"></a>**N05** | `core/trino-main/src/main/resources/managedstats/001-row-count.sql`、`002-column-ndv.sql`（同目录） | `managed_stats.collection_generation`、`managed_stats.current_table_stats` | 001 定义序列、键与行数约束，002 仅追加列组和全有或全空约束。由维护人部署，字段见第 3.2 节 | [M04](#m04) [M16](#m16) · [T03](#t03) [T04](#t04) [T06](#t06) |
 | <a id="n06"></a>**N06** | `G/managedstats/PostgresManagedStatisticsStore.java` | `reserveBatch`、`publish`、`readPublished`、`confirmBatch`，内部 `Batch`、`Snapshot`、`PublishResult` | 预留序号、事务 UPSERT、按键批读、提交不明回查。读写资源和时限分离。1.5 扩展载荷，不增加第二条独立发布路径 | [M04](#m04) [M05](#m05) [M06](#m06) [M07](#m07) [M16](#m16) · [T03](#t03) [T04](#t04) [T06](#t06) |
 | <a id="n07"></a>**N07** | `J/JdbcAnalyzePropertiesProvider.java` | `getAnalyzeProperties()` | 可选提供者返回属性元数据。未绑定时返回的属性列表为空，不给所有 JDBC 数据源开放采集 | [M08](#m08) · [T04](#t04) |
@@ -631,12 +631,12 @@ flowchart TB
 
 ### A.4　测试文件与用例反查
 
-下列方法名均为拟新增。链接只指向已有测试类或原有回归方法。按模块取用例时，以本表的输入与断言为准。T06 中状态机时序与取消用例放在现有状态机测试，载荷和移交用例放在新测试类。
+T01、T02 的 1.1 实测记录见[验收证据](acceptance.md#p1-01-tests)，其余方法为拟新增。按模块取用例时，以本表的输入与断言为准。T06 中状态机时序与取消用例放在现有状态机测试，载荷和移交用例放在新测试类。
 
 | 编号 | 测试位置与动作 | 拟增测试方法 | 输入与断言 | 模块 |
 | --- | --- | --- | --- | --- |
-| <a id="t01"></a>**T01** | 新增 `YT/TestMySqlManagedStatisticsMetadata.java` | `testBaseRelationIdentity`、`testRejectSyntheticRelation`、`testProjectionBinding` | 同名异对象、过滤、限制、Join、视图和裁列。再跑 [TestJdbcTableHandle.testEquivalence](../../plugin/trino-base-jdbc/src/test/java/io/trino/plugin/jdbc/TestJdbcTableHandle.java#L40) | [M01](#m01) [M13](#m13) |
-| <a id="t02"></a>**T02** | 新增 `GT/managedstats/TestManagedStatisticsScope.java` | `testEquivalentReaders`、`testScopeIsolation`、`testStaleMapping` | 受控时钟测到期边界。参数化改变集群、租户、过滤、掩码、代理和代次。核对授权及键，禁止跨范围缓存命中 | [M02](#m02) [M03](#m03) |
+| <a id="t01"></a>**T01** | 新增 `YT/TestMySqlManagedStatisticsMetadata.java` | `testBaseRelationIdentity`、`testRejectSyntheticRelation`、`testProjectionBinding`、`testOriginalSchema`、`testUnsupportedColumn`、`testControlledIdentities` | 同名异对象、过滤、限制、Join、视图、分区、裁列、原列完整性和真实身份联调。再跑 [TestJdbcTableHandle.testEquivalence](../../plugin/trino-base-jdbc/src/test/java/io/trino/plugin/jdbc/TestJdbcTableHandle.java#L40) | [M01](#m01) [M13](#m13) |
+| <a id="t02"></a>**T02** | 新增 `GT/managedstats/TestManagedStatisticsScope.java`、`TestManagedStatisticsConfig.java`，与 T01 联调 | `testEquivalentReaders`、`testScopeIsolation`、`testStaleMapping`、`testMappingCannotGrantAccess`、`testInvalidManifest`、`testKeyDimensions`、`testClusterCatalogAndProxy`、`testRebuildAndProjection`、`testRemoteComponents`、`testDefaults`、`testExplicitPropertyMappings` | 受控时钟测到期边界。参数化改变集群、租户、过滤、掩码、代理和代次。核对授权及键，禁止跨范围缓存命中 | [M02](#m02) [M03](#m03) |
 | <a id="t03"></a>**T03** | 新增 `GT/managedstats/TestPostgresManagedStatisticsStore.java` | `testRoundTrip`、`testAtomicRollback`、`testDuplicateAndConflict`、`testOlderBatchFinishesLast`、`testReplaceColumnGroup` | 用真实 PostgreSQL 两连接和屏障验证提交边界，复核丢失回执、旧批晚到、同版行列与空组替换 | [M04](#m04) [M05](#m05) [M06](#m06) [M07](#m07) [M16](#m16) |
 | <a id="t04"></a>**T04** | 新增 `YT/TestMySqlManagedStatisticsMetadata.java`（与 T01 同文件） | `testManagedProperties`、`testRowCountDescriptor`、`testSingleColumnDescriptor` | 对照裸 ANALYZE，验证未知目标、空清单、重复或未知列、类型和指标声明。回归 [TestAnalyzer.testAnalyze](../../core/trino-main/src/test/java/io/trino/sql/analyzer/TestAnalyzer.java#L3575) | [M08](#m08) [M10](#m10) [M16](#m16) |
 | <a id="t05"></a>**T05** | 新增 `YT/TestMySqlManagedAnalyze.java` | `testPublishRowCount`、`testDeniedRead`、`testDeniedInsert`、`testRestrictedMaintainer` | 真实 MySQL 与独立统计库。撤去两项原生授权分别拒绝，旧版保留。空表为零，目标表行数与真实 COUNT 相同 | [M09](#m09) [M10](#m10) [M11](#m11) |

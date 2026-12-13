@@ -2,7 +2,7 @@
 
 [技术设计](design-v1.md) · [工程实施](implementation.md) · [研发进度](progress.md) · [技术决策](decisions.md) · **测试验收**
 
-**当前结论**　阶段 0 的 S01–S09 有归档记录。阶段 1 尚无可核验的通过结论。本页先列验收标准，再给出复现方法，实际执行情况见[证据索引](#results)。
+**当前结论**　阶段 0 的 S01–S09 有归档记录。1.1 本地验证通过，待审查和研发 CI，阶段 1 总体验收未执行。本页先列验收标准，再给出复现方法，实际执行情况见[证据索引](#results)。
 
 **通过的关键证据**　从业务 `queryId` 能追到扫描节点实际使用的列去重值数（NDV）、统计来源和采集版本，并能与该身份的原生查询结果逐行核对。只有发布成功、`SHOW STATS` 有数或执行更快，均不足以判定通过。允许优化器保留原计划。
 
@@ -185,7 +185,7 @@ WHERE i_manager_id = 1;
 | 0.1 原生对照 | `aac4ddd3ecab`（归档） | 报告记录 S01–S09 通过，本次未重跑 | `docs/phase0/runs/20261209T144506Z/report.md`，按[基线命令](#baseline)读取 |
 | P1-PREP 文档基线 | `ba9150705165` → `de89d841e17c` → `b7e30ef33426` | 本地已集成，负责人批准该次文档合入的 CI 例外 | [交接及 Git 复核](progress.md#handoff)，下方 P1-00-01 记录仅覆盖文档 |
 | P1-PREP 原生基线 | `b7e30ef33426` | 474 通过、5 跳过、0 失败、0 错误 | [20261213T092856Z](#prep-t0)，不计作 1.1 功能验收 |
-| 1.1 M01–M03 | — | 未验证 | — |
+| 1.1 M01–M03 | `9ed3a8c66a7c` → `e02c9f2d11a8` | 本地 T2 通过，待审查 | [20261213T094959Z](#p1-01-tests) · [逐文件改动](../P1-01.md) |
 | 1.2 M04–M07 | — | 未验证 | — |
 | 1.3 M08–M11 | — | 未验证 | — |
 | 1.4 M12–M15 | — | 未验证 | — |
@@ -234,6 +234,44 @@ WHERE i_manager_id = 1;
 - [TestAnalyzer.testInWithNumericTypes](../../core/trino-main/src/test/java/io/trino/sql/analyzer/TestAnalyzer.java#L3253) 标有 `@Disabled`，注释指出数值类型拓宽待支持。
 - MySQL 统计测试基类在 [testAverageColumnLength](../../plugin/trino-mysql/src/test/java/io/trino/plugin/mysql/BaseTestMySqlTableStatisticsTest.java#L237) 中说明未报告平均列长，[testPartitionedTable](../../plugin/trino-mysql/src/test/java/io/trino/plugin/mysql/BaseTestMySqlTableStatisticsTest.java#L244) 标明未实现，[testMaterializedView](../../plugin/trino-mysql/src/test/java/io/trino/plugin/mysql/BaseTestMySqlTableStatisticsTest.java#L273) 调用 `abort("")`，未给出明确原因。
 - [testNotAnalyzed](../../plugin/trino-mysql/src/test/java/io/trino/plugin/mysql/TestMySqlTableStatisticsMySql8Histograms.java#L90) 因 MySQL 8 自动计算统计主动中止。此次容器测试不能证明当前 `item.i_manager_id` 原生 NDV 缺失，也未验证 W、R、X 的真实权限。
+
+<a id="p1-01-tests"></a>
+
+### 4.2　P1-01 步骤 1.1 · 20261213T094959Z
+
+2026-12-13，`feature/phase1-statistics-scope`。Temurin 25.0.4、Trino 485-SNAPSHOT、Maven 3.9.16、Docker 29.10.1，MySQL 8.0.41 arm64 镜像摘要与[准入复核](#prep-t0)一致。日志位于本地 `target/p1-01/20261213T094959Z/`，未提交构建产物。源码与方法按[代码清单](../P1-01.md)核对。
+
+| 日志（扩展名 `.log`） | 退出码 | 结果与处理 |
+| --- | --- | --- |
+| `T0` | 0 | 在 `9ed3a8c66a7c` 重跑原生基线。479 例，474 通过、5 跳过，无失败和错误。 |
+| `T01-red` | 1 | 缺少 `ManagedStatisticsTarget`、默认方法及 `MySqlMetadata`，新增测试无法编译。 |
+| `SPI`、`M01` | 0、0 | 打包 SPI 并通过 8 例，随后包装器、JDBC、MySQL 等 33 例通过。 |
+| `T02-red`、`M02` | 1、0 | 新映射类缺失导致编译失败，实现后配置、访问控制及有效期共 6 例通过。 |
+| `M03-red`、`M03` | 1、0 | 缺少 `ScopeKey` 等符号，新增测试无法编译。实现后 16 例通过并重建主模块包。 |
+| `IT-01` | 0 | MySQL 4 例通过，含原生 SQL 读写和 1.1 接口联调。 |
+| `T01-schema-red`、`T01-schema-red2` | 1、1 | 两次各 2 例失败。缓存把另一张远端表的 INT 识别为 BIGINT。首轮 POINT 实际映射为 VARBINARY，不能构造遗漏列。改用 BIT(10) 后先证实 JDBC 只返回 id，再复现残缺结构仍被接受。 |
+| `T01-schema` | 0 | 源端独立取列并核对列序后，MySQL 6 例全部通过。 |
+| `T2` | 0 | `e02c9f2d11a8` 的 7 个模块均通过格式、编译与定向回归。18 份 XML 共 509 例，504 通过、5 跳过、0 失败、0 错误。 |
+| `docs` | 0 | `./mvnw -o -pl docs test -B -ntp` 验证 84 个保留标识符及 Thrift IDL。另核对阶段 1 五份文档与交付清单的 713 处本地链接、4 个 Bash 代码块语法、11 个 Java 文件及 5 个代码提交，均通过。 |
+
+**受控身份与冻结窗口**　`testControlledIdentities` 使用临时 MySQL、一个 coordinator 和一个 worker。表为 `mysql.tpch.scope_item`，初始两行。集群和租户均为 `test`，catalog 实例 ID 从事务取得，映射版本、行策略版本和掩码版本均为 `1`，可见范围标识均为 `full`。用 `CURRENT_USER()` 核对固定源账号。受控时钟为 2026-12-13 00:30 UTC，清单生效区间为当日 [00:00, 01:00) UTC。该时钟只用于验证清单。完成初始化后冻结 `load-1`，撤销映射、重建空表并确认 0 行后登记 `load-2`，新旧键不同。
+
+| 受控身份 | 实际 SQL 和权限核对 | 复用判定 |
+| --- | --- | --- |
+| W | SELECT、INSERT，写入两行，读取 2 行 | 维护资格成立，生成键 |
+| R | SELECT，读取 2 行，INSERT 被拒 | 与 W 同键，X 检查后再次验证仍同键 |
+| X | SELECT 受 `i_item_sk > 1` 限制，读取 1 行 | 即使管理员标注同范围也返回 `ROW_FILTER` |
+
+**证据边界**　另用 Trino 文件访问控制验证列掩码、部分列授权和清单误授维护资格。跨租户变体按 W→R→X→R 比较内存中字节键和 Java 对象键。没有接入独立统计库，未做真实查库或库端访问计量。测试显式将原生句柄传给新接口，生产装配在 M08 后复验。原生 13 类的计数与 T0 逐类相等，5 个跳过方法与[准入记录](#prep-t0)一致。本地 `T2-summary.json` 含各 XML 路径、SHA-256、计数和跳过名称。
+
+**复现**　以第 3.1 节的六模块及 13 类为 M、T。先在改前提交运行首条测试命令，再在代码提交运行末条。依赖已按准入记录准备。以下均在仓库根目录执行。
+
+```bash
+M=core/trino-main,lib/trino-plugin-toolkit,plugin/trino-base-jdbc,plugin/trino-mysql,plugin/trino-lakehouse,testing/trino-tests
+T=TestAnalyzer,TestTableScanStatsRule,TestQueryStateMachine,TestTracingMetadata,TestTracingConnectorMetadata,TestClassLoaderSafeWrappers,TestJdbcPlugin,TestJdbcTableHandle,TestCachingJdbcClient,TestMySqlPlugin,TestMySqlTableStatisticsMySql8Histograms,TestLakehouseMetadata,TestGetTableStatisticsOperations
+./mvnw -o -pl "$M" -Dtest="$T" test -B -ntp -fae
+./mvnw -o -pl "core/trino-spi,$M" -Dtest="$T,TestColumnMetadata,TestConnectorViewDefinition,TestManagedStatisticsScope,TestManagedStatisticsConfig,TestMySqlManagedStatisticsMetadata" airstyle:check test -fae -B -ntp
+```
 
 <a id="final"></a>
 
