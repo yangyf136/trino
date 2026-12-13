@@ -37,15 +37,19 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import static java.util.Objects.requireNonNull;
+
 public final class MySqlMetadata
         extends DefaultJdbcMetadata
 {
-    private final JdbcClient client;
+    // Native column caching uses the logical name and can conflate two remote objects.
+    // Keep the transaction client for inherited operations and inspect the exact source here.
+    private final MySqlClient sourceClient;
 
-    public MySqlMetadata(JdbcClient client, Set<JdbcQueryEventListener> listeners)
+    public MySqlMetadata(JdbcClient transactionClient, MySqlClient sourceClient, Set<JdbcQueryEventListener> listeners)
     {
-        super(client, true, listeners);
-        this.client = client;
+        super(transactionClient, true, listeners);
+        this.sourceClient = requireNonNull(sourceClient, "sourceClient is null");
     }
 
     @Override
@@ -69,10 +73,16 @@ public final class MySqlMetadata
         }
 
         try {
-            if (!isBaseTable(session, remote)) {
+            List<String> names = baseColumnNames(session, remote);
+            if (names.isEmpty()) {
                 return Optional.empty();
             }
-            List<JdbcColumnHandle> original = client.getColumns(session, relation.getSchemaTableName(), remote);
+            // JDBC may silently omit unsupported types. A partial schema cannot prove
+            // the full fingerprint or support a complete access-control check.
+            List<JdbcColumnHandle> original = sourceClient.getColumns(session, relation.getSchemaTableName(), remote);
+            if (!names.equals(original.stream().map(JdbcColumnHandle::getColumnName).toList())) {
+                return Optional.empty();
+            }
             Map<String, JdbcColumnHandle> projected = new HashMap<>();
             for (JdbcColumnHandle column : table.getColumns().orElse(original)) {
                 if (projected.put(column.getColumnName(), column) != null) {
@@ -102,28 +112,34 @@ public final class MySqlMetadata
         }
     }
 
-    private boolean isBaseTable(ConnectorSession session, RemoteTableName remote)
+    private List<String> baseColumnNames(ConnectorSession session, RemoteTableName remote)
             throws SQLException
     {
         // A named JDBC handle can also denote a view. MySQL exposes a single unnamed
         // partition for an unpartitioned table. Check exact spelling despite metadata collations.
         String sql =
                 """
-                SELECT t.table_schema, t.table_name
+                SELECT t.table_schema, t.table_name, c.column_name
                 FROM information_schema.tables t
                 JOIN information_schema.partitions p USING (table_schema, table_name)
+                JOIN information_schema.columns c USING (table_schema, table_name)
                 WHERE t.table_schema = ? AND t.table_name = ?
                   AND t.table_type = 'BASE TABLE' AND p.partition_name IS NULL
+                ORDER BY c.ordinal_position
                 """;
-        try (Connection connection = client.getConnection(session);
+        try (Connection connection = sourceClient.getConnection(session);
                 PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, remote.getCatalogName().orElseThrow());
             statement.setString(2, remote.getTableName());
             try (ResultSet result = statement.executeQuery()) {
-                return result.next() &&
-                        remote.getCatalogName().orElseThrow().equals(result.getString(1)) &&
-                        remote.getTableName().equals(result.getString(2)) &&
-                        !result.next();
+                ImmutableList.Builder<String> names = ImmutableList.builder();
+                while (result.next()) {
+                    if (!remote.getCatalogName().orElseThrow().equals(result.getString(1)) || !remote.getTableName().equals(result.getString(2))) {
+                        return ImmutableList.of();
+                    }
+                    names.add(result.getString(3));
+                }
+                return names.build();
             }
         }
     }

@@ -13,6 +13,7 @@
  */
 package io.trino.plugin.mysql;
 
+import io.airlift.units.Duration;
 import io.trino.Session;
 import io.trino.managedstats.ManagedStatisticsConfig;
 import io.trino.managedstats.ManagedStatisticsScope;
@@ -24,9 +25,11 @@ import io.trino.managedstats.ManagedStatisticsScope.Scope;
 import io.trino.managedstats.ManagedStatisticsScope.ScopeKey;
 import io.trino.metadata.QualifiedObjectName;
 import io.trino.metadata.TableHandle;
+import io.trino.plugin.base.cache.identity.SingletonIdentityCacheMapping;
 import io.trino.plugin.base.mapping.DefaultIdentifierMapping;
 import io.trino.plugin.base.security.FileBasedSystemAccessControl;
 import io.trino.plugin.jdbc.BaseJdbcConfig;
+import io.trino.plugin.jdbc.CachingJdbcClient;
 import io.trino.plugin.jdbc.DefaultJdbcMetadata;
 import io.trino.plugin.jdbc.DefaultQueryBuilder;
 import io.trino.plugin.jdbc.JdbcColumnHandle;
@@ -38,8 +41,11 @@ import io.trino.plugin.jdbc.JdbcStatisticsConfig;
 import io.trino.plugin.jdbc.JdbcTableHandle;
 import io.trino.plugin.jdbc.PreparedQuery;
 import io.trino.plugin.jdbc.RemoteTableName;
+import io.trino.plugin.jdbc.TypeHandlingJdbcConfig;
+import io.trino.plugin.jdbc.TypeHandlingJdbcSessionProperties;
 import io.trino.plugin.jdbc.logging.RemoteQueryModifier;
 import io.trino.security.SecurityContext;
+import io.trino.spi.connector.ConnectorSession;
 import io.trino.spi.connector.ConnectorTableHandle;
 import io.trino.spi.connector.ManagedStatisticsTarget;
 import io.trino.spi.connector.ManagedStatisticsTarget.ColumnBinding;
@@ -47,6 +53,7 @@ import io.trino.spi.connector.SchemaTableName;
 import io.trino.spi.predicate.TupleDomain;
 import io.trino.spi.security.Identity;
 import io.trino.testing.QueryRunner;
+import io.trino.testing.TestingConnectorSession;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -70,9 +77,11 @@ import java.util.stream.Stream;
 import static io.trino.managedstats.ManagedStatisticsScope.Operation.MAINTAIN;
 import static io.trino.managedstats.ManagedStatisticsScope.Operation.READ;
 import static io.trino.spi.type.DoubleType.DOUBLE;
+import static io.trino.spi.type.IntegerType.INTEGER;
 import static io.trino.testing.TestingConnectorSession.SESSION;
 import static io.trino.type.InternalTypeManager.TESTING_TYPE_MANAGER;
 import static java.time.ZoneOffset.UTC;
+import static java.util.concurrent.TimeUnit.MINUTES;
 import static java.util.stream.Collectors.joining;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -104,7 +113,7 @@ public class TestMySqlManagedStatisticsMetadata
                 TESTING_TYPE_MANAGER,
                 new DefaultIdentifierMapping(),
                 RemoteQueryModifier.NONE);
-        metadata = new MySqlMetadata(client, Set.of());
+        metadata = new MySqlMetadata(client, client, Set.of());
     }
 
     @AfterAll
@@ -129,6 +138,29 @@ public class TestMySqlManagedStatisticsMetadata
         assertThat(target(table("item_view"))).isEmpty();
         assertThat(target(table("partitioned_item"))).isEmpty();
         assertThat(target(table("absent"))).isEmpty();
+    }
+
+    @Test
+    void testOriginalSchema()
+    {
+        server.execute("CREATE TABLE tpch.changed (i_item_sk INT, i_manager_id BIGINT)");
+        CachingJdbcClient cached = new CachingJdbcClient(client, Set.of(), new SingletonIdentityCacheMapping(), new BaseJdbcConfig().setMetadataCacheTtl(new Duration(1, MINUTES)));
+        cached.getColumns(SESSION, TABLE, BASE.asPlainTable().getRemoteTableName());
+        MySqlMetadata metadata = new MySqlMetadata(cached, client, Set.of());
+        ManagedStatisticsTarget changed = metadata.getManagedStatisticsTarget(SESSION, table("changed")).orElseThrow();
+        assertThat(changed.columns().getFirst().type()).isEqualTo(INTEGER);
+    }
+
+    @Test
+    void testUnsupportedColumn()
+    {
+        server.execute("CREATE TABLE tpch.incomplete (id BIGINT, flags BIT(10))");
+        ConnectorSession session = TestingConnectorSession.builder()
+                .setPropertyMetadata(new TypeHandlingJdbcSessionProperties(new TypeHandlingJdbcConfig()).getSessionProperties())
+                .build();
+        JdbcTableHandle incomplete = table("incomplete");
+        assertThat(client.getColumns(session, TABLE, incomplete.asPlainTable().getRemoteTableName())).extracting(JdbcColumnHandle::getColumnName).containsExactly("id");
+        assertThat(metadata.getManagedStatisticsTarget(session, incomplete)).isEmpty();
     }
 
     @Test
