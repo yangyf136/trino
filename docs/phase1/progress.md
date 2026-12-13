@@ -2,25 +2,27 @@
 
 [技术设计](design-v1.md) · [工程实施](implementation.md) · **研发进度** · [技术决策](decisions.md) · [测试验收](acceptance.md)
 
-**2026-12-13 基线审查**　阶段 1 研发起点为 `dbe38e991110`。阶段 0 有[实测归档](acceptance.md#baseline)。阶段 1 尚无模块交付提交或功能测试结论。`—` 表示尚无记录。
+**2026-12-13 基线审查**　阶段 0 的[实测归档](acceptance.md#baseline)使用源码 `dbe38e991110`。本轮 P1-01 准入复核基于本地 `develop` 的 `b7e30ef33426`。阶段 1 尚无模块交付提交。`—` 表示尚无记录。
 
 <a id="prep"></a>
 
 ## P1-PREP　研发准备
 
-**当前阶段**　P1-00 已收到[第十六节 Q1–Q7 的批准](decisions.md#approved)。当前进行文档基线准备，尚未进入 P1-01。以下检查日期为 2026-12-13。
+**准入结论（2026-12-13）**　P1-00 建议允许 1.1 本地研发，待负责人确认。文档已集成，原生回归无失败，5 个既有跳过项已逐项核实。未创建研发分支，未启动 P1-01。
 
 | 编号 | 状态 | 事实及下一项核验 |
 | --- | --- | --- |
 | PREP-01 实施管理 | 已确认 | 四级管理、五步交付、七个聊天，见[实施规范](implementation.md#steps) |
-| PREP-02 Git 初始化 | 本地已核验 | `master` 和 `develop` 均指向 `dbe38e991110`。带注释的 `aqp-phase0-native` 解引用为 `aac4ddd3ecab`，与 `AQP/phase0-native` 一致。远端见 I01 |
-| PREP-03 文档基线 | 本地待审 | 从 `develop` 建立 `feature/phase1-docs-baseline`，共同起点为 `dbe38e991110`。负责人确认[方案 C](decisions.md#history)的 10 个文件。合入后在新工作树复验，见 I04 |
-| PREP-04 工具链 | 版本核对通过 | `java -version` 为 Temurin 25.0.4，`./mvnw --version` 为 Maven 3.9.16。Docker 客户端和服务端均为 29.10.1。仅核实版本，尚未执行容器测试，见 I05 |
-| PREP-05 原生归档 | 归档已核对 | `aac4ddd3ecab` 的 S01–S09 报告及原始资料见[实测基线](acceptance.md#baseline)。新环境另行复核 |
-| PREP-06 SPI | 已批准 | Q6 / D7 限 N01、C01、C02，实际改动与包装器回归尚未执行 |
-| PREP-07 权限 | 方案已批准 | Q7 / D8 采用 W、R、X。实验登记实际授权、映射起止时间和数据代次，验证拒用反例 |
-| PREP-08 原生测试 | 未执行 | 在确认的研发基线上运行[原有测试](acceptance.md#verification)，登记执行、失败及跳过情况 |
-| PREP-09 CI | 未核实 | 本地存在 [CI 工作流](../../.github/workflows/ci.yml)，待核对 fork 的实际运行状态和合并检查 |
+| PREP-02 Git 初始化 | 已核验 | `master` 与 `origin/master` 均为 `d9cc3d25d317`，是文档合入提交的第一父提交。带注释标签 `aqp-phase0-native` 指向 `aac4ddd3ecab`。远端范围见 I01 |
+| PREP-03 文档基线 | 已集成 | [方案 C](decisions.md#history) 的 10 个文件在合入点与原提交逐字节一致。独立检出含引用目标的 77 个文件，核验通过，见[交接记录](#handoff)和 I04 |
+| PREP-04 工具链 | 已核验 | Temurin 25.0.4、Maven 3.9.16、Docker 客户端和服务端 29.10.1。MySQL 8.0.41 的 arm64 镜像摘要与阶段 0 归档一致 |
+| PREP-05 原生归档 | 已核验 | `aac4ddd3ecab` 的 S01–S09 报告、`item` 的 18,000 行、指纹 `97972E36CC45A151` 和 `i_manager_id` 原生 NDV 空值已核对。本轮未重跑阶段 0 |
+| PREP-06 SPI | 范围已核验 | [D7](decisions.md#approved) 限 M01 的 N01、C01、C02。现有默认方法和三处转发定位已核实。拟新增接口及 T01 待 P1-01 实现 |
+| PREP-07 权限 | 方案已批准 | [D8](decisions.md#approved) 采用 W、R、X。归档仅有 `phase0` 身份，实际权限、映射有效期与数据代次未登记。真实身份验证见 I03 |
+| PREP-08 原生测试 | 已建立 T0 基线 | [T0-04](acceptance.md#prep-t0) 覆盖 6 个模块、13 个测试类，共 479 例，474 通过、5 跳过、0 失败、0 错误。未执行新增功能测试 |
+| PREP-09 CI | 文档合入单独获批 | 负责人分别批准文档基线和本轮准入记录以本地文档测试、链接和差异核验替代远端 CI。未取得远端 CI 运行结果。研发交付仍按[合入规则](implementation.md#git)执行 |
+
+**1.1 交接边界**　负责人确认后，从包含本轮复核记录的最新 `develop` 建立 `feature/phase1-statistics-scope`。先确认与 `b7e30ef33426` 的差异仅为管理文档。M01 用句柄夹具验证对象与列绑定，M02 核验管理员映射，M03 在两者通过后验证复用判定与缓存键。新增测试先复现失败，再实施。按 [T01](design-v1.md#t01)、[T02](design-v1.md#t02) 和[分步标准](acceptance.md#gates)交付。真实权限核验和研发 CI 仍需分别完成，见 I03、I01。
 
 <a id="deps"></a>
 
@@ -32,9 +34,9 @@
 
 | 步骤 | 模块 | 直接依赖 | 交付成果 | 代码映射 | 定向测试 | 状态 | 实际提交 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1.1 | <a id="p-m01"></a>[M01 统计对象与范围](design-v1.md#m01) | [0.1](acceptance.md#baseline) | 分辨基础表、远端身份和列绑定 | [N01](design-v1.md#n01) [N02](design-v1.md#n02) [C01](design-v1.md#c01) [C02](design-v1.md#c02) [R01](design-v1.md#r01) | [T01](design-v1.md#t01) | 未登记 | — |
-| 1.1 | <a id="p-m02"></a>[M02 管理员权限映射](design-v1.md#m02) | [0.1](acceptance.md#baseline) | 从受控身份解析有效范围 | [N03](design-v1.md#n03) [N04](design-v1.md#n04) | [T02](design-v1.md#t02) | 未登记 | — |
-| 1.1 | <a id="p-m03"></a>[M03 复用资格与缓存键](design-v1.md#m03) | [M01](#p-m01)、[M02](#p-m02) | 生成共享键或明确拒用原因 | [N03](design-v1.md#n03) [R02](design-v1.md#r02) | [T02](design-v1.md#t02) | 未登记 | — |
+| 1.1 | <a id="p-m01"></a>[M01 统计对象与范围](design-v1.md#m01) | [0.1](acceptance.md#baseline) | 分辨基础表、远端身份和列绑定 | [N01](design-v1.md#n01) [N02](design-v1.md#n02) [C01](design-v1.md#c01) [C02](design-v1.md#c02) [R01](design-v1.md#r01) | [T01](design-v1.md#t01) | 未开始 | — |
+| 1.1 | <a id="p-m02"></a>[M02 管理员权限映射](design-v1.md#m02) | [0.1](acceptance.md#baseline) | 从受控身份解析有效范围 | [N03](design-v1.md#n03) [N04](design-v1.md#n04) | [T02](design-v1.md#t02) | 未开始 | — |
+| 1.1 | <a id="p-m03"></a>[M03 复用资格与缓存键](design-v1.md#m03) | [M01](#p-m01)、[M02](#p-m02) | 生成共享键或明确拒用原因 | [N03](design-v1.md#n03) [R02](design-v1.md#r02) | [T02](design-v1.md#t02) | 未开始 | — |
 | 1.2 | <a id="p-m04"></a>[M04 最小存储模型](design-v1.md#m04) | [M03](#p-m03) | 表达一个可回读的行数版本 | [N05](design-v1.md#n05) [N06](design-v1.md#n06) [C03](design-v1.md#c03) | [T03](design-v1.md#t03) | 未登记 | — |
 | 1.2 | <a id="p-m05"></a>[M05 原子发布与回滚](design-v1.md#m05) | [M04](#p-m04) | 让读者只看到完整提交 | [N06](design-v1.md#n06) | [T03](design-v1.md#t03) | 未登记 | — |
 | 1.2 | <a id="p-m06"></a>[M06 幂等与乱序保护](design-v1.md#m06) | [M05](#p-m05) | 重试不重复生效，旧批次不覆盖新批次 | [N06](design-v1.md#n06) | [T03](design-v1.md#t03) | 未登记 | — |
@@ -65,15 +67,15 @@
 
 | 步骤与聊天 | 状态 | 实际分支及起点 | 交付提交 | 验收及 CI 证据 | 负责人确认 | 合入提交 | 遗留项与下一步 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 文档基线 · P1-00 | 本地待审 | `feature/phase1-docs-baseline` · `dbe38e991110` | 本表首次入库提交¹ | [文档检查](acceptance.md#results)，CI 未核实 | Q3、P1-00-01 范围已确认 | — | I01、I04，等待远端核验及合入审批 |
-| 1.1 · P1-01 | 未启动 | — | — | — | — | — | 核对 P1-PREP |
+| 文档基线 · P1-00 | 已集成 | `feature/phase1-docs-baseline` · `d9cc3d25d317` | 原始 `ba9150705165`，恢复 `de89d841e17c` | [本地核验](acceptance.md#results)，远端 CI 获单次例外 | P1-00-01、恢复原历史及本地合入已批准 | `b7e30ef33426` | I04 已关闭，已清理合并后的临时分支 |
+| 1.1 · P1-01 | 未启动 | — | — | [改前基线](acceptance.md#prep-t0)，无交付验收 | 待准入确认 | — | I03 真实身份、I01 研发 CI |
 | 1.2 · P1-02 | 未启动 | — | — | — | — | — | 核对 1.1 合入及 D9、D10、D12 |
 | 1.3 · P1-03 | 未启动 | — | — | — | — | — | 核对 1.2 合入及 D11 |
 | 1.4 · P1-04 | 未启动 | — | — | — | — | — | 核对 1.3 合入及 D12 |
 | 1.5 · P1-05 | 未启动 | — | — | — | — | — | 核对 1.4 合入及真实缺项 |
 | 终验 · P1-06 | 未启动 | — | — | — | — | — | 五步集成后核对 [A01–A15](acceptance.md#final) |
 
-¹ 在含文档基线的分支运行 `git log -1 --diff-filter=A --format=%H -- docs/phase1/progress.md` 取得首次提交号。合入时另记合入提交。
+**历史复核**　原文档分支在三分支对齐时转为备份。删除备份前已导出 Git bundle。恢复时按负责人批准保留原提交历史。`git merge-base --is-ancestor ba9150705165 b7e30ef33426` 成功，`git diff --stat d9cc3d25d317 b7e30ef33426` 仅含 10 个文件、1,717 行新增。阶段 0 的三份本地文件与 `docs/phase1-dev.md` 均与 `ed8af308a9d6` 一致。
 
 <a id="issues"></a>
 
@@ -81,10 +83,10 @@
 
 | 编号 | 影响 | 当前依据 | 解除条件 |
 | --- | --- | --- | --- |
-| I01 | 开发起点 | 本地缺失引用已补齐。此前 `git ls-remote` 返回 `Error in the HTTP2 framing layer`。本次本地跟踪引用 `origin/master` 为 `541df8b6f6f2`，比本地 `master` 多 297 个提交，不能据此判断远端 `develop` 状态 | P1-00 保留 Q2 起点。同步前仅核对授权的 `origin`，核实同名分支和标签。发现差异先交负责人确认，不自动移动基线 |
+| I01 | 开发起点 | 此前查询远端失败，现已复核授权的 `origin`。本地两项提交与远端 297 项提交已在 `d9cc3d25d317` 合并并推送。定向查询仅返回 `master`，未见远端 `develop`、文档分支或 1.1 分支 | 本地起点已确认。远端建分支、推送及研发 CI 另行核实审批 |
 | I02 | 实现选择 | 2026-12-13 项目负责人已确认 [D1–D6](decisions.md#decisions) | 已关闭，见[决策历史](decisions.md#history)。[其余待定事项](decisions.md#open)单独跟踪 |
-| I03 | 实验复现 | 阶段 0 服务已关停，原有结果只作对照 | 按[环境准备](acceptance.md#environment)复核数据指纹、权限、统计缺项与独立库配置 |
-| I04 | 文档交接 | P1-00-01 已明确暂存范围。三份阶段 0 同名文件与归档不同，均保留。总体设计和需求另有 18 处指向仓库外 Presto 源码的引用 | P1-00 在合入后从新工作树核验 10 个文件及阶段 1 文档链接。查看跨仓库引用需同级 Presto 源码 |
-| I05 | 容器测试 | 最初未找到 Docker socket。负责人启动服务后，沙箱内访问被拒，经授权只读查询成功 | 服务可用性问题已关闭，`docker version` 返回服务端 29.10.1。实际容器测试另行登记 |
+| I03 | 实验复现 | 阶段 0 实验服务已关停。归档 `commands.md` 的 Trino 与 MySQL 均使用 `phase0`，不能证明 W、R、X 权限 | 1.1 真实身份验证前按[环境准备](acceptance.md#environment)登记权限、映射起止及数据代次，保留拒用反例。独立统计库按 1.2 决策时点落实 |
+| I04 | 文档交接 | 合入点已核验全部 10 个文件和 669 处阶段 1 本地链接。同步上游后三处行号漂移，本轮按符号复核 [C02](design-v1.md#c02)、[C03](design-v1.md#c03)、[R06](design-v1.md#r06) | 已关闭。总体设计与需求中的 18 处跨仓库引用仍需同级 Presto 源码 |
+| I05 | 容器测试 | 最初未找到 Docker socket。负责人启动服务后，经授权核验 Docker 29.10.1，并运行 MySQL 8.0.41 原生统计测试 | 已关闭，见 [T0-04](acceptance.md#prep-t0)。此容器未重建阶段 0 的 `item` 数据 |
 
 新增问题时记录发现轮次、受影响的模块和步骤、处理人、下一步及复验依据。关闭时保留原条目与结论。
