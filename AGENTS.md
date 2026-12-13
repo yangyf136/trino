@@ -32,3 +32,7 @@ CI enforces these rules, so check them before pushing:
   run by the `check-commit-messages` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 - Commit structure: the `check-commits-dispatcher` and `check-commit` jobs in the same file.
 - Pull request description: [`.github/workflows/pr-description-check.yml`](.github/workflows/pr-description-check.yml).
+
+## 代码管理规范
+
+git代码管理规范参考docs/code-manage.md

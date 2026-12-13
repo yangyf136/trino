@@ -1,0 +1,226 @@
+# 阶段 1　测试与验收
+
+[技术设计](design-v1.md) · [工程实施](implementation.md) · [研发进度](progress.md) · [技术决策](decisions.md) · **测试验收**
+
+**当前结论**　阶段 0 的 S01–S09 有归档记录。阶段 1 尚无可核验的通过结论。本页先列验收标准，再给出复现方法，实际执行情况见[证据索引](#results)。
+
+**通过的关键证据**　从业务 `queryId` 能追到扫描节点实际使用的列去重值数（NDV）、统计来源和采集版本，并能与该身份的原生查询结果逐行核对。只有发布成功、`SHOW STATS` 有数或执行更快，均不足以判定通过。允许优化器保留原计划。
+
+<a id="gates"></a>
+
+## 1　分步验收标准
+
+| 步骤 | 本次交付 | 退出条件 |
+| --- | --- | --- |
+| 1.1 | 对象与权限范围 | 维护人和同范围读者可以共享。跨集群、跨租户、行过滤或掩码改变数据、代理未知、映射过期均不共享。查库和缓存判定一致 |
+| 1.2 | 独立 PostgreSQL 发布行数 | 人工给定的行数能带版本回读。重复、失败和乱序完成都不能破坏最新完整版本 |
+| 1.3 | 真实 MySQL 托管采集 | 维护人采得的行数与同一数据的 `COUNT(*)` 一致。撤销读取或 `INSERT` 均采集失败，旧版仍可验证 |
+| 1.4 | 在扫描估计中接入方案 1 | 受控未知行数能补。原生已知值含合法零保留。超时或范围不符时业务查询沿原生路径完成 |
+| 1.5 | 一列 NDV 与独立业务验证 | 在真实缺项上证明发布、采用、估计与结果正确，并给出拒用反例。近似去重按估计口径核对 |
+
+每步都要覆盖正例、拒绝或失败路径和相关回归。关闭托管能力时，与原生对照核对结果，并通过独立统计库访问记录确认零访问。按[模块表](progress.md#deps)选定向用例。集成验收要记录真实上下游交接，夹具测试不能代替。阶段结论按[总体设计的阶段通过条件](../hbo-design/design-v1.md#L126)核对维护身份、同范围读者与异权读者的实际行为。
+
+### 1.1　测试层次与分步回归
+
+改造前执行 T0 原生基线，模块完成执行 T1 定向测试，步骤交付执行 T2 集成与相关回归，P1-06 执行 T3 独立回归与真实业务验收。这里的 T0–T3 表示测试层次，具体用例按附录的 [T01–T10](design-v1.md#test-map) 登记。
+
+| 步骤 | 定向范围 | 集成与回归重点 |
+| --- | --- | --- |
+| 1.1 | T01、T02 | D7 默认方法和包装器、JDBC 句柄及 D8 权限。用受控身份核对真实授权和映射，验证对象、范围及缓存键一致。M08 装配后补测实际 MySQL 调用链 |
+| 1.2 | T03 行数部分 | 真实 PostgreSQL 双连接、原子回滚、并发重试、乱序、回执丢失及范围键隔离 |
+| 1.3 | T04、T05、T06 行数部分 | 普通 ANALYZE、MySQL 插件、分析器、查询状态机、真实发布和撤权 |
+| 1.4 | T01、T07、T08、T09、T10 适用场景 | 原生缓存、预计算、行数采用、展示、查询清理及异常回退。受控 NDV 输入可用于规则断言，真实 NDV 用例留到 1.5 |
+| 1.5 | T03、T04、T06、T09、T10 列组及端到端场景 | 重跑前序适用测试，验证行数与 NDV 同版、缺项补齐及发布后的第一条真实业务查询 |
+
+测试按方法和场景登记。区分原有失败、环境受阻、新增失败、跳过与后续步骤尚未具备的用例。缺少必需证据时保持待验或受阻。不得修改预期或跳过失败用例来取得通过结论。
+
+<a id="baseline"></a>
+
+## 2　阶段 0 实测基线
+
+实测归档位于 `AQP/phase0-native` 的 `aac4ddd3ecab`，运行号 `20261209T144506Z`。该提交与设计基线的差异限于 `docs/phase0/`。归档报告记录 S01–S09 通过，实验服务已关停。环境为 MySQL 8.0.41、TPC-DS `sf1`、一个 coordinator、两个 worker 和共享 exchange。服务端运行标识为 `484-803-gdbe38e9`，与 Maven 版本标识分别登记。
+
+以下命令在仓库根目录只读核对证据，不依赖当前工作树保留实测文件。
+
+```bash
+P=docs/phase0/runs/20261209T144506Z
+git show "aac4ddd3ecab:$P/report.md"
+git show "aac4ddd3ecab:$P/data/before/item-stats/columns.json"
+for table in item date_dim store_sales; do
+  git show "aac4ddd3ecab:$P/data/before/$table/rows.json"
+  git show "aac4ddd3ecab:$P/data/before/$table-stats/rows.json"
+done
+git show aac4ddd3ecab:docs/phase0/sql/cal/Q.sql
+git show "aac4ddd3ecab:$P/b/plans/Q/rows.json"
+```
+
+[候选表](decisions.md#tables)中的 `mysql.phase0.item` 归档行指纹为 `97972E36CC45A151`，原生行数为 `18000.0`，四列统计均为空。Q52 的 `item` 扫描已有 `constraint on [i_manager_id]` 且估计行数为 `?`，因此必须保留下推前后两条取证路径。重建环境后先复核实际值。不得使用留出集 H1、H2 调试。
+
+<a id="verification"></a>
+
+## 3　验证手册
+
+### 3.1　先跑原有测试，再做增量回归
+
+以下命令供后续研发执行。先记录实际基线提交、JDK、Maven、镜像摘要、命令和退出码。按[构建说明](../../.github/DEVELOPMENT.md#building)准备与该提交匹配的模块依赖。下列命令假定依赖已就绪。修改 SPI 后须先重建相应依赖，避免误用旧的本地 SNAPSHOT。
+
+```bash
+./mvnw -pl core/trino-main -Dtest=TestAnalyzer,TestTableScanStatsRule,TestQueryStateMachine,TestTracingMetadata,TestTracingConnectorMetadata test -B -ntp
+./mvnw -pl lib/trino-plugin-toolkit -Dtest=TestClassLoaderSafeWrappers test -B -ntp
+./mvnw -pl plugin/trino-base-jdbc -Dtest=TestJdbcPlugin,TestJdbcTableHandle,TestCachingJdbcClient test -B -ntp
+./mvnw -pl plugin/trino-mysql -Dtest=TestMySqlPlugin,TestMySqlTableStatisticsMySql8Histograms test -B -ntp
+./mvnw -pl plugin/trino-lakehouse -Dtest=TestLakehouseMetadata test -B -ntp
+./mvnw -pl testing/trino-tests -Dtest=TestGetTableStatisticsOperations test -B -ntp
+```
+
+改后重跑同一组并对比原有失败。按 [T01–T10](design-v1.md#test-map) 选择本阶段已落地的测试。下列新增测试类在基线尚不存在。检查每个模块的 `target/surefire-reports/`，登记执行数、失败及跳过原因。已有 [MySQL 8 的 testNotAnalyzed](../../plugin/trino-mysql/src/test/java/io/trino/plugin/mysql/TestMySqlTableStatisticsMySql8Histograms.java#L88) 调用 `abort(...)`，不能把该类构建成功当成原生缺项场景已通过。
+
+```bash
+./mvnw -pl core/trino-main -Dtest=TestManagedStatisticsScope,TestPostgresManagedStatisticsStore,TestManagedStatisticsPublication,TestManagedStatisticsQuery,TestManagedStatisticsMerger,TestTableScanStatsRule test -B -ntp
+./mvnw -pl plugin/trino-mysql -Dtest=TestMySqlManagedStatisticsMetadata,TestMySqlManagedAnalyze,TestMySqlManagedStatisticsQuery test -B -ntp
+```
+
+- **核对接口升级面**　C01、C02 复跑 [TestTracingConnectorMetadata](../../core/trino-main/src/test/java/io/trino/tracing/TestTracingConnectorMetadata.java#L24)、[TestClassLoaderSafeWrappers](../../lib/trino-plugin-toolkit/src/test/java/io/trino/plugin/base/classloader/TestClassLoaderSafeWrappers.java#L47)、[TestLakehouseMetadata](../../plugin/trino-lakehouse/src/test/java/io/trino/plugin/lakehouse/TestLakehouseMetadata.java#L77)。C07 复跑 [TestTracingMetadata](../../core/trino-main/src/test/java/io/trino/tracing/TestTracingMetadata.java#L24)。保持原生 JDBC 缓存的 [testGetTableStatistics](../../plugin/trino-base-jdbc/src/test/java/io/trino/plugin/jdbc/TestCachingJdbcClient.java#L601) 通过。
+
+<a id="environment"></a>
+
+### 3.2　环境与原生对照
+
+1. 从归档提交的 `docs/phase0/commands.md` 复用 S04 的节点、exchange 和 S05 的 `item` 单表投影。独立重建，不覆盖阶段 0 归档。核对版本、三节点状态、源端身份、普通表类型、列顺序及原生维护记录。若使用不同 schema，统一替换对象名与映射，不能复用旧键。
+2. 冻结数据，登记代次。按 [Q7 / D8](decisions.md#approved) 准备下面的受控身份，登记映射版本、起止时间、数据代次及脱敏的实际授权核验结果。用实际访问控制规则核对行过滤、掩码及源身份，不能只改管理员映射模拟实际权限。各变体每次只改变一项。
+3. 准备独立 PostgreSQL，记录实例版本、读写账号权限、schema、读写预算、故障控制方式。实验连接不得指向业务 MySQL 或业务 PostgreSQL。配置中只引用密钥来源。禁用托管读取建立原生对照，MySQL 的 `statistics.enabled` 保持开启。
+4. 为每个业务和诊断会话预先设置相同 B 组条件。两次测试仅切换托管读取或指定的故障因素。所有服务启动与会话准备都在最终发布前完成。
+
+| 身份 | Trino 与源端条件 | 预期 |
+| --- | --- | --- |
+| W | 整表可读、有目标表 `INSERT`、有维护资格 | 可采集，发布版本归属经核实的可见范围 |
+| R | 与 W 同集群、租户和可见范围，仅业务读取 | 能使用合格版本，不能代替 W 采集 |
+| X | 有自己的合法查询权限，分别变更租户、行过滤、列掩码、代理或映射版本 | 不可复用 W 的版本，只与 X 自己的原生结果比对 |
+
+```sql
+SET SESSION retry_policy = 'TASK';
+SET SESSION fault_tolerant_execution_adaptive_query_planning_enabled = false;
+SET SESSION fault_tolerant_execution_adaptive_join_reordering_enabled = false;
+SET SESSION fault_tolerant_execution_runtime_adaptive_partitioning_enabled = false;
+```
+
+基准会话核对冻结输入。第一条沿用原列序和校验口径。第二条以同类型、同算法的 Trino 聚合作独立参照，检查计划确认聚合实现，必要时在单独参考会话关闭下推。记录精确值和近似值的差异。原生行数是估计，不要求它与 `COUNT(*)` 始终相等。
+
+```sql
+SELECT count(*), to_hex(checksum(ROW(i_item_sk, i_manager_id, i_brand_id, i_brand)))
+FROM mysql.phase0.item;
+
+SELECT approx_distinct(i_manager_id), count(DISTINCT i_manager_id)
+FROM mysql.phase0.item;
+
+SHOW STATS FOR mysql.phase0.item;
+```
+
+确认 `i_manager_id` 的 `distinct_values_count` 确实为空，并取证 connector 原始字段未知。若已知，暂停该样例，检查数据指纹、索引、直方图及维护状态。不能用抹除原生值代替真实列缺项。W 开始前，R 和 X 各跑一次下节 C 和 D 组语句，保留自己的原生结果、计划和来源。
+
+<a id="replay"></a>
+
+### 3.3　正向回放
+
+**A　只采表行数。** 以下两个 `ANALYZE` 使用 [D2 已确认](decisions.md#decisions)的 `target`、`columns` 属性。当前源码基线尚未实现这些属性，示例需在相应模块实现后执行。W 用独立自动提交会话执行，保留批次、版本 V1、行数和确认结果。行数须与同数据的 `COUNT(*)` 一致。分开做撤读及撤 `INSERT` 的反例，验证 V1 仍可回读。受控未知行数在 T09 独立验证。
+
+```sql
+ANALYZE mysql.phase0.item WITH (target = 'managed');
+```
+
+**B　同版采集行数与 NDV。** 恢复授权并确认托管读取已按实验方案启用。W 对相同数据发布 V2。成功后不得改表、更新原生统计、插入探测查询、预热缓存或重启 coordinator。
+
+```sql
+ANALYZE mysql.phase0.item
+WITH (target = 'managed', columns = ARRAY['i_manager_id']);
+```
+
+**C　发布后的第一条业务查询。** R 使用另一连接立即执行。选取归档 Q52 已有的单列等值条件，在投影中保留过滤列便于追踪。结果按行多重集与原生 B 比较，含重复行和空值。必须取得本次业务 `queryId` 的实际消费记录。
+
+```sql
+SELECT i_item_sk, i_manager_id, i_brand_id
+FROM mysql.phase0.item
+WHERE i_manager_id = 1;
+```
+
+**D　独立复核。** 同一冻结窗口内由 R 分别执行，每条语句保留自己的 `queryId`。`SHOW STATS` 核对行数、NDV 和未采列，`EXPLAIN` 比较扫描或过滤估计与计划结构。不得拿诊断查询的采用记录代替 C 的记录。
+
+```sql
+SHOW STATS FOR mysql.phase0.item;
+
+EXPLAIN (TYPE DISTRIBUTED)
+SELECT i_item_sk, i_manager_id, i_brand_id
+FROM mysql.phase0.item
+WHERE i_manager_id = 1;
+```
+
+如果发生过滤下推，追查[预计算来源](../../core/trino-main/src/main/java/io/trino/sql/planner/iterative/rule/Rules.java#L29)。另开成对诊断会话，设置 `SET SESSION allow_pushdown_into_connectors = false`，托管读取关、开各跑一次 C 和 D，观察 `TableScan → Filter` 的估计。此诊断只帮助隔离[下推规则](../../core/trino-main/src/main/java/io/trino/sql/planner/iterative/rule/PushPredicateIntoTableScan.java#L129)影响。若真实业务查询缺乏采用证据，保持待验状态。
+
+<a id="negative"></a>
+
+### 3.4　反例与证据清单
+
+| 每轮只改变一项 | 判定标准 | 定位 |
+| --- | --- | --- |
+| W 撤读、撤 `INSERT`、改到受限范围 | 语句各自失败，已发布的适用版本仍可读 | [M09](design-v1.md#m09)、[T05](design-v1.md#t05) |
+| 聚合不完整、原事务失败、统计库写失败、提交回执丢失 | 确认未提交则保留旧版。回执不明则按原批次复核，不能观察到部分列组 | [M11](design-v1.md#m11)、[T03](design-v1.md#t03)、[T06](design-v1.md#t06) |
+| 两批倒序完成、旧回调重放 | 当前代次不倒退，同批不重复生效 | [M06](design-v1.md#m06)、[T03](design-v1.md#t03) |
+| R 读取后换 X，再换回 R | X 不显示、不采用 W 的版本或受限值，R 仍可命中 | [M03](design-v1.md#m03)、[T02](design-v1.md#t02)、[T10](design-v1.md#t10) |
+| 切换数据代次、列类型或映射版本 | 旧记录不可复用，重新发布后才恢复 | [M01](design-v1.md#m01)、[T01](design-v1.md#t01)、[T02](design-v1.md#t02) |
+| 无记录、响应超过配置预算、非法载荷 | 业务查询按原生完成，无同步补扫，原因可区分 | [M12](design-v1.md#m12)、[T07](design-v1.md#t07) |
+| 查询期间 V2 刷成 V3 | 老查询仍用 V2，新查询取 V3，异权身份均不可共享 | [M12](design-v1.md#m12)、[T07](design-v1.md#t07) |
+| 已知零、NDV 越界、受限句柄 | 保留零、冲突整组回退、预计算优先 | [M17](design-v1.md#m17)、[T08](design-v1.md#t08)、[T09](design-v1.md#t09) |
+| 再次只采行数 | 新版不带旧 NDV，原生未知字段仍未知 | [M16](design-v1.md#m16)、[T10](design-v1.md#t10) |
+
+**每轮记录**　提交和运行版本、环境摘要、DDL 及前后指纹、映射版本与脱敏身份、实验标签、会话开关、各语句 `queryId`、采集批次、第一个业务扫描节点、实际采用版本、字段来源、拒用原因、初始计划、结果摘要、读库次数与耗时。明确区分原生值、托管实测、近似 NDV 和引擎推估。
+
+**恢复与复验**　出现错误结果或越权命中时先停托管读取，保留现场并用相同输入重放 B。发布失败不清空库。对象或权限已变化时撤销对应代次，不得仅因上版完整就继续使用。按失败模块及其直接、间接后继复验，再跑 A–D。五步都必须有正反例，不能用通过单测或计划变快替代终验。
+
+<a id="results"></a>
+
+## 4　实际结论与证据索引
+
+| 范围 | 代码或归档提交 | 实际结论 | 证据位置 |
+| --- | --- | --- | --- |
+| 0.1 原生对照 | `aac4ddd3ecab`（归档） | 报告记录 S01–S09 通过，本次未重跑 | `docs/phase0/runs/20261209T144506Z/report.md`，按[基线命令](#baseline)读取 |
+| P1-PREP 文档基线 | [文档首次提交](progress.md#handoff) | 本地文档检查通过，未验证远端 CI | 见下方 P1-00-01 记录，仅覆盖文档 |
+| 1.1 M01–M03 | — | 未验证 | — |
+| 1.2 M04–M07 | — | 未验证 | — |
+| 1.3 M08–M11 | — | 未验证 | — |
+| 1.4 M12–M15 | — | 未验证 | — |
+| 1.5 M16–M18 | — | 未验证 | — |
+| 阶段 1 总体验收 | — | 未验证 | — |
+
+每次测试验收后按运行号追加记录，保留失败轮次。按下表登记基线、定向测试、集成与回归。证据给出可定位的脱敏报告路径或链接。未执行、跳过、环境受阻与用例失败分别标注。再将结论关联到[进度表](progress.md#deps)。
+
+| 运行号 / 日期 | 步骤 / 模块 / 用例 | 基线与被测提交 | 环境与命令 | 退出码及执行、失败、跳过数 | 与基线差异及结论 | 证据 / 遗留项 |
+| --- | --- | --- | --- | --- | --- | --- |
+| P1-00-01 / 2026-12-13 | P1-PREP 文档 | `dbe38e991110` 上的本地草稿与方案 C 文档 | `./mvnw -o -f docs/pom.xml test -B -ntp` | 改前、改后均为 0。84 个保留标识符及 Thrift IDL 校验通过，无 JUnit 用例 | 文档模块结果一致，未执行 T0 或 T01–T10 | 根 POM 未启用 `docs`，`-pl docs` 选取失败，改用独立 POM。管理文档另行检查，见下文 |
+
+**P1-00-01 管理文档检查**　逐一解析五份 Markdown 的相对路径、章节锚点和源码行号，核对[模块台账](progress.md#deps)与[附录 A](design-v1.md#mapping)双向关系。18 个模块、42 个映射编号共 85 组对应，差异为 0。28 条模块依赖均指向前序模块。3 个 Bash 代码块分别执行 `bash -n`，退出码均为 0。此项只检查脚本语法。远端和新工作树复验见[遗留事项](progress.md#issues)。
+
+<a id="final"></a>
+
+## 5　P1-06 独立验收清单
+
+从阶段起点和最终集成提交的实际差异出发，独立复跑规定的回归和端到端验证。逐项关联运行号、原始证据与结论。下表为标准，当前实测状态见[证据索引](#results)。
+
+| 编号 | 通过条件 |
+| --- | --- |
+| A01 | 5 步、18 模块全部完成，验收确认与集成提交可追溯 |
+| A02 | 总体设计、D1–D6 及后续已批准决策与实际实现一致 |
+| A03 | W 在真实 MySQL 表上采集并成功发布，行数与同一数据的 `COUNT(*)` 一致 |
+| A04 | 行数和 NDV 同版，读者无部分版本，重新仅采行数不残留旧 NDV |
+| A05 | 采集前有真实原生 NDV 缺项证据 |
+| A06 | 发布后首条独立 TASK 业务查询的 `queryId` 可追到扫描消费、来源、版本与估计 |
+| A07 | 原生已知值和合法零保留，下推关系与预计算边界正确 |
+| A08 | R 可使用合格版本，X、过期映射及无法证明等价的身份拒用 |
+| A09 | 各身份结果与其原生对照按行多重集一致，含空值与重复行 |
+| A10 | 异常、超时、取消、重试、乱序及回执不明符合确认语义，无查询资源残留 |
+| A11 | 功能关闭后原生行为保持，独立统计库访问次数为零 |
+| A12 | 定向、集成、相关回归及端到端测试具备独立验证证据，跳过项有说明 |
+| A13 | Git 差异、实际类与方法、M 编号、附录映射、提交和证据可双向核对 |
+| A14 | SPI、第三方依赖、配置与升级影响已独立审查 |
+| A15 | 管理文档、审批、遗留问题及最终验收结论完整 |
+
+问题记录需含复现步骤、源码位置、影响和证据，由 P1-00 协调修复。修复后复测 受影响模块及其后继，保留原失败记录。最终结论由负责人确认，发布另行审批。
