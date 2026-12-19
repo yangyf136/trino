@@ -38,9 +38,9 @@
 | 1.4 | P1-04 规划器统计接入 | `feature/phase1-planner-statistics` | M12–M15 |
 | 1.5 | P1-05 单列 NDV 与业务验证 | `feature/phase1-column-ndv` | M16–M18 |
 
-**准入**　1.1 从已建立文档基线的 `develop` 开始。后续每步先确认上一步验收报告、负责人确认、CI 和合入提交，核验当前 `develop` 包含该提交。模块技术依赖可提前满足，正式研发仍按步骤推进。
+**准入**　1.1 从已建立文档基线的 `develop` 开始。后续每步先确认上一步验收报告、负责人确认、CI 结果或本次例外授权、合入提交，核验当前 `develop` 包含该提交。模块技术依赖可提前满足，正式研发仍按步骤推进。
 
-**退出**　研发聊天提交本步模块清单、真实集成证据和回归结果。P1-00 对照[分步标准](acceptance.md#gates)审查，由负责人确认交付。另行完成 Git 审批、CI 与合入，在[步骤交接表](progress.md#handoff)登记。交付提交有变更时核对差异，补测受影响范围并更新确认依据。
+**退出**　研发聊天提交本步模块清单、真实集成证据和回归结果。P1-00 对照[分步标准](acceptance.md#gates)审查，由负责人确认交付。另行完成 Git 审批与合入，记录 CI 结果或对应的例外授权，在[步骤交接表](progress.md#handoff)登记。交付提交有变更时核对差异，补测受影响范围并更新确认依据。
 
 ### 步骤内的分工与联调
 
@@ -61,7 +61,7 @@
 1. 开发前用 `git status` 核对工作区，按仓库规范同步引用并核对分支、HEAD 和前置提交。若缺少 `develop`，按[初始化规则](../code-manage.md#初始化仅首次执行一次)确认起点及命令，不能直接在 `master` 上开发。
 2. 从包含前置成果的最新 `develop` 切出 `feature/phase1-<功能简述>`，一个分支只负责一项功能。根据上表确定功能范围，在[步骤交接表](progress.md)登记实际分支和起点。五个研发分支按上表依次创建，进一步拆分须先获负责人确认。
 3. 每次提交只处理一个可独立验证的改动。编译及相关测试通过后，按显式路径暂存，依次审查 `git status` 和 `git diff --staged`。报告与 `develop` 的 merge-base、改动范围和未解决问题。
-4. 合入前依照[合并顺序](../code-manage.md#合并顺序)同步基线。首次推送前核对最新基线。任何 rebase 或其他历史改写事先审批，已推送分支不自动改写历史。遇到规则冲突时报告命令、影响及回退方案，等负责人决策。推送须先审批。合入 `develop` 需要 CI 通过和负责人明确同意，使用 merge commit。
+4. 合入前依照[合并顺序](../code-manage.md#合并顺序)同步基线。首次推送前核对最新基线。任何 rebase 或其他历史改写事先审批，已推送分支不自动改写历史。遇到规则冲突时报告命令、影响及回退方案，等负责人决策。推送须先审批。合入 `develop` 需要负责人明确同意，使用 merge commit。按项目规则核验 CI，1.1 本次跳过 CI 的授权见[变更历史](decisions.md#history)。
 5. `release` 分支所有写操作统一事先审批。合入 `master`、打发布标签及将 `master` 合回 `develop` 依[发布规则](../code-manage.md#合并顺序)办理。每次需审批的操作先列出命令、影响与回退方法，版本号由负责人指定。
 
 **提交边界**　1.1 的 SPI 值对象、默认方法和必需的包装器保持可一起编译。1.2 分离存储、发布、并发与读取。1.3 按入口、授权、聚合、生命周期组织。1.4 按预取、适用性、选源、取证组织。1.5 按采集发布、合并、端到端验证组织。一个模块可分多次提交，紧密耦合的改动一起提交时列明全部 M 编号。测试先在本地复现失败，提交时须已通过相关测试。
@@ -117,7 +117,7 @@ P1-01 · 1.1 统计对象与权限隔离 · M01–M03
 ```text
 P1-02 · 1.2 PostgreSQL 统计存储 · M04–M07
 分支 feature/phase1-statistics-store
-核对 D9、D10 和读写预算。用真实 PostgreSQL、人工行数和双连接执行 T03，覆盖回滚、幂等、乱序及回读。仅实现行数。
+先读 docs/handover/phase1/P1-01.md，核验 1.1 合入及验收记录，核对 D9、D10 和 D12 读写预算。用真实 PostgreSQL、人工行数和双连接执行 T03，覆盖回滚、幂等、乱序及回读。仅实现行数。
 ```
 
 ```text
@@ -168,29 +168,29 @@ P1-05 · 1.5 单列 NDV 与业务验证 · M16–M18
 
 ## 5　阶段1研发交接记录 · P1-01 步骤 1.1
 
-**提交 P1-00 验收。** M01–M03 已完成本地研发和验证。最终回归 509 例，504 通过、5 个既有跳过、0 失败、0 错误。负责人已批准启动，交付确认、研发 CI 和合入尚未完成。
+**已合入本地 `develop`。** M01–M03 本地回归 509 例，504 通过、5 个既有跳过、0 失败、0 错误。负责人批准本次跳过 CI 并保留功能分支。P1-02 接手时请先读[独立交接文档](../handover/phase1/P1-01.md)。
 
 ### 1. 基本信息
 
-- 聊天编号为 P1-01，接收方为 P1-00。
+- 聊天编号为 P1-01，P1-00 负责验收登记，P1-02 接续存储研发。
 - 研发步骤为 1.1「统计对象与权限隔离」，前置成果为 [0.1 原生对照](acceptance.md#baseline)。
 - 模块范围为 M01 统计对象与范围、M02 管理员权限映射、M03 复用资格与缓存键。M01、M02 分别依赖 0.1，M03 在两者验证通过后实施。
-- 当前状态为[待验收](progress.md#handoff)。
-- 交接日期为 2026-12-15。功能测试于 2026-12-13 完成，本次复核归档并补交接文档。
+- 当前状态为[已集成](progress.md#handoff)，独立验收记录见第 8 节说明。
+- 2026-12-13 完成本地测试，2026-12-15 提交初次交接记录，2026-12-19 更新合入结果。
 
 ### 2. Git 状态
 
 | 项目 | 交接快照 |
 | --- | --- |
 | 仓库路径 | `/Users/yangyf/Documents/Codex/trino` |
-| 实际分支 | `feature/phase1-statistics-scope` |
+| 实际分支 | `feature/phase1-statistics-scope` 保留在 `97573d417558`，合入目标为本地 `develop` |
 | 起点提交 | `9ed3a8c66a7c`，本地 `develop` 的准入复核合入点 |
-| 当前 HEAD（写入本记录前） | `73de882a84a6`，相对 T2 实测提交 `e02c9f2d11a8` 仅更新 4 份文档 |
-| merge-base | `git merge-base develop HEAD` 返回 `9ed3a8c66a7c60127a312e178aa68d64f5e679d0` |
-| 未提交的工作区变更 | 写入前 `git status --porcelain` 输出为空。本次只补充 `docs/phase1/implementation.md` |
-| 远端核验 | `git fetch origin` 成功，远端跟踪分支仅见 `origin/master`，未见远端 `develop` 或本功能分支 |
+| 合入时 HEAD | `develop` 为 `d0d3d47affdd`，两个父提交依次为 `9ed3a8c66a7c` 和 `97573d417558` |
+| merge-base | 合入前为 `9ed3a8c66a7c`。合入后 `git merge-base develop feature/phase1-statistics-scope` 为 `97573d417558` |
+| 未提交的工作区变更 | 合入后更新本记录前，工作区已有 `docs/code-manage.md` 修改，未纳入 1.1。合入后的台账更新及独立交接文档另计 |
+| 远端核验 | 交接时 `git fetch origin` 仅见 `origin/master`。本次合入未推送 |
 
-**本次实际提交清单**　按时间正序列出交接前的 6 次提交。相对起点共改动 11 个 Java 文件和 4 份文档。P1-00 可在功能分支执行 `git log --reverse --oneline 9ed3a8c66a7c..HEAD`，同时核对本记录的独立文档提交。
+**本次实际提交清单**　功能分支共 7 次提交，改动 11 个 Java 文件和 5 份文档。用 `git log --reverse --oneline 9ed3a8c66a7c..97573d417558` 核对下表。合入提交单独计入 `develop`。
 
 | 提交 | Git 标题 |
 | --- | --- |
@@ -200,14 +200,15 @@ P1-05 · 1.5 单列 NDV 与业务验证 · M16–M18
 | `8e486712701f` | Exercise statistics scopes with real Trino access rules and MySQL |
 | `e02c9f2d11a8` | Verify the complete remote schema before binding MySQL columns |
 | `73de882a84a6` | Document statistics scope changes and step 1.1 verification |
+| `97573d417558` | Record step 1.1 handoff for statistics scope review |
 
 ### 3. 实际完成内容
 
 | 模块 | 实现内容 | 代码映射 | 实际提交 | 状态 |
 | --- | --- | --- | --- | --- |
-| [M01](design-v1.md#m01) | 增加 `ManagedStatisticsTarget`、`ColumnBinding`、默认空方法及三处转发。`MySqlMetadata` 核验远端普通表、原表列序和直接投影，拒绝无法证明整表等价的关系 | N01、N02、C01、C02、R01、[T01](design-v1.md#t01) | `fc583768f890`、`8e486712701f`、`e02c9f2d11a8` | 已实现，待验收 |
-| [M02](design-v1.md#m02) | `ManagedStatisticsConfig` 默认关闭。`ManagedStatisticsScope.load` 整体校验版本化清单，`resolve` 核对真实授权、代理、对象、有效期和维护资格 | N03、N04、[T02](design-v1.md#t02) | `bf409638d9af`、`8e486712701f` | 已实现，待验收 |
-| [M03](design-v1.md#m03) | `keyFor` 复核目标、映射实例和时点，返回 `ScopeKey` 或拒用原因。字节匹配与 Java 缓存使用同一编码，原生统计缓存保持原样 | N03、R02、[T02](design-v1.md#t02) | `3a93ba63d419`、`8e486712701f` | 已实现，待验收 |
+| [M01](design-v1.md#m01) | 增加 `ManagedStatisticsTarget`、`ColumnBinding`、默认空方法及三处转发。`MySqlMetadata` 核验远端普通表、原表列序和直接投影，拒绝无法证明整表等价的关系 | N01、N02、C01、C02、R01、[T01](design-v1.md#t01) | `fc583768f890`、`8e486712701f`、`e02c9f2d11a8` | 已完成并合入 |
+| [M02](design-v1.md#m02) | `ManagedStatisticsConfig` 默认关闭。`ManagedStatisticsScope.load` 整体校验版本化清单，`resolve` 核对真实授权、代理、对象、有效期和维护资格 | N03、N04、[T02](design-v1.md#t02) | `bf409638d9af`、`8e486712701f` | 已完成并合入 |
+| [M03](design-v1.md#m03) | `keyFor` 复核目标、映射实例和时点，返回 `ScopeKey` 或拒用原因。字节匹配与 Java 缓存使用同一编码，原生统计缓存保持原样 | N03、R02、[T02](design-v1.md#t02) | `3a93ba63d419`、`8e486712701f` | 已完成并合入 |
 
 逐文件改动见 [P1-01 代码清单](../P1-01.md)。R01、R02 为复用点。N02、N04 仅交付 1.1 所需部分，未提前实现 PostgreSQL 存储、托管 `ANALYZE`、规划器统计合并或 NDV 采集。
 
@@ -246,7 +247,7 @@ B=TestManagedStatisticsScope,TestManagedStatisticsConfig
 
 - **已确认决策**　沿用 [D1–D6](decisions.md#decisions)。[Q6/D7、Q7/D8](decisions.md#approved) 分别限定 SPI 增量和 W、R、X 的权限核验。管理员清单不能授予实际权限。
 - **实际变更及原因**　原生列缓存按逻辑名索引，JDBC 还可能忽略不支持的列。M01 保留原生事务客户端，另用源端 `MySqlClient` 和 `information_schema` 核对远端列名与顺序。未扩大 SPI 审批范围。1.1 通过测试显式传入原生句柄与独立核实的源身份，未安装 M08 工厂。
-- **待确认事项**　请求 P1-00 审查 1.1 并提交负责人确认。1.2 启动前按[决策时点](decisions.md#open)落实 D9 PostgreSQL 版本与依赖、D10 存储及事务语义、D12 统计库读写预算。
+- **待确认事项**　1.2 启动时由负责人按[决策台账](decisions.md#open)确认 D9 PostgreSQL 版本与依赖、D10 存储模型、事务、幂等和乱序语义、D12 统计库读写预算。
 - **影响模块**　M04、M07 应直接使用 `ScopeKey.encoded()`。M08 须保证两类客户端使用同一 catalog 和已核实的源身份。M09、M12 应按实际操作和身份重新核验范围。
 
 ### 6. 遗留问题
@@ -255,7 +256,7 @@ B=TestManagedStatisticsScope,TestManagedStatisticsConfig
 
 | 编号 | 严重程度 | 影响范围 | 处理建议 | 恢复条件 |
 | --- | --- | --- | --- | --- |
-| I01 | 高，阻塞合入 | 1.1 合入及 1.2 准入 | 按[分支规则](#git)核对远端、另报推送与合入审批，文档 CI 例外不沿用 | 研发 CI 通过，负责人确认交付并批准合入，`develop` 包含登记的合入提交 |
+| I01 | 本次本地合入已完成 | 远端交付 | [本次授权](decisions.md#history)跳过 CI，保留分支，未推送 | 后续如需远端交付，按当时规则核实权限和审批 |
 | I03 | 中，限制后续实验 | M08 装配、真实发布与读取验证 | 复用临时环境反例，在正式实验环境重新登记身份、授权、代理、有效期及代次 | 完成真实调用链复验，保留独立库读写和关闭时零访问证据 |
 | D3 | 高，失去冻结保证时停用 | M01–M03 及后续复用 | 同名同结构重建无法自动识别。变更前撤销旧映射，停止受影响的在途复用 | 核验数据与 DDL，签发新 `dataEpoch`，替换映射实例并验证旧键失效 |
 
@@ -264,16 +265,16 @@ B=TestManagedStatisticsScope,TestManagedStatisticsConfig
 | 文档 | 1.1 更新情况 |
 | --- | --- |
 | [design-v1.md](design-v1.md#mapping) | 已登记实际类、方法、测试与后续装配边界 |
-| [implementation.md](#p1-01-handoff) | 本次补入八节交接记录，保留原标准交接模板 |
-| [progress.md](progress.md#deps) | 已登记实际分支、模块提交、待验收状态及 I01、I03 |
-| [decisions.md](decisions.md#approved) | 沿用已批准决策，本步未修改，未将待确认事项记为已批准 |
-| [acceptance.md](acceptance.md#p1-01-tests) | 已登记基线、失败轮次、修复复验、授权对照、最终回归与复现命令 |
+| [implementation.md](#p1-01-handoff) | 保留原实测命令，补齐第 7 次提交、合入信息和[独立交接文档](../handover/phase1/P1-01.md) |
+| [progress.md](progress.md#handoff) | 已登记模块完成、步骤集成、分支保留及后续事项 |
+| [decisions.md](decisions.md#history) | 已登记本次本地合入和 CI 例外的授权范围 |
+| [acceptance.md](acceptance.md#p1-01-merge) | 分开记录本地实测和合入时的代码一致性核验 |
 
 ### 8. 交付结论
 
-- **模块完成情况**　M01、M02、M03 本地研发和测试完成，均待 P1-00 验收。
-- **步骤验收结论**　P1-01 自验通过。请 P1-00 对照[分步标准](acceptance.md#gates)复核差异、测试结果和证据边界，正式验收结论待登记。
-- **负责人确认情况**　已批准启动 1.1，尚未确认交付或批准合入。
-- **Git 集成情况**　交付保留在本地功能分支，未推送、未合入。未取得研发 CI 结果。
-- **下一步准入条件**　1.1 验收通过、负责人确认、研发 CI 通过、获批合入并登记合入提交，且 D9、D10、D12 对应事项确认后，P1-02 方可启动 1.2。
-- **下一聊天首个验证动作**　P1-00 先执行 `git diff --stat 9ed3a8c66a7c...feature/phase1-statistics-scope` 对照代码清单，再按第 4 节核对 T2。P1-02 接手时先从[步骤交接表](progress.md#handoff)取得 1.1 合入提交，用 `git merge-base --is-ancestor <合入提交> develop` 验证退出码为 0。当前尚无合入提交。
+- **模块完成情况**　M01–M03 已完成研发和本地验证，后续装配与真实存储验证仍按模块分工推进。
+- **步骤验收结论**　P1-01 自验通过，[P1-00 独立技术验收通过](acceptance.md#p1-01-review)。阶段 1 终验尚未执行。
+- **负责人确认情况**　[已确认 1.1 正式交付](decisions.md#p1-01-delivery)。已批准本次跳过 CI、合入本地 `develop` 并保留功能分支。
+- **Git 集成情况**　[合入提交](acceptance.md#p1-01-merge) `d0d3d47affdd` 与功能分支交付点文件树一致，未推送。
+- **下一步准入条件**　1.1 已完成交付。1.2 启动时由 P1-00 核对[负责人决策](decisions.md#open)和[步骤交接表](progress.md#handoff)，确认准入后再安排研发。
+- **下一聊天首个验证动作**　P1-02 在仓库根目录执行 `git merge-base --is-ancestor d0d3d47affdd develop`，确认退出码为 0，再按[交接文档](../handover/phase1/P1-01.md)复核 M03 接口与 T03 范围。
