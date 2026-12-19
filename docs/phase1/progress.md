@@ -2,7 +2,7 @@
 
 [技术设计](design-v1.md) · [工程实施](implementation.md) · **研发进度** · [技术决策](decisions.md) · [测试验收](acceptance.md)
 
-**2026-12-20 集成进度**　P1-01 步骤 1.1 已合入本地 `develop`（`d0d3d47affdd`）。负责人批准本次跳过 CI 并保留功能分支。P1-02 已核对[独立交接文档](../handover/phase1/P1-01.md)并完成[基线复核](acceptance.md#p1-02-tests)。[D10 已批准](decisions.md#p1-02-start)，M04–M07 本地开发及[回归](acceptance.md#p1-02-results)完成，待 P1-00 审查。
+**2026-12-20 集成进度**　P1-01 步骤 1.1 已合入本地 `develop`（`d0d3d47affdd`）。负责人批准本次跳过 CI 并保留功能分支。P1-02 已核对[独立交接文档](../handover/phase1/P1-01.md)并完成[基线复核](acceptance.md#p1-02-tests)。[D10 已批准](decisions.md#p1-02-start)，1.2 首次验收暂不通过。[P1-02-R01 已修复并复测](acceptance.md#p1-02-r01)，待 P1-00 复验。
 
 **2026-12-13 基线审查**　阶段 0 的[实测归档](acceptance.md#baseline)使用源码 `dbe38e991110`。本轮 P1-01 准入复核基于本地 `develop` 的 `b7e30ef33426`。1.1 的本地交付见[代码清单](../P1-01.md)和[回归记录](acceptance.md#p1-01-tests)。`—` 表示尚无记录。
 
@@ -41,8 +41,8 @@
 | 1.1 | <a id="p-m03"></a>[M03 复用资格与缓存键](design-v1.md#m03) | [M01](#p-m01)、[M02](#p-m02) | 生成共享键或明确拒用原因 | [N03](design-v1.md#n03) [R02](design-v1.md#r02) | [T02](design-v1.md#t02) | 已完成 | `3a93ba63d419`、`8e486712701f` |
 | 1.2 | <a id="p-m04"></a>[M04 最小存储模型](design-v1.md#m04) | [M03](#p-m03) | 表达一个可回读的行数版本 | [N05](design-v1.md#n05) [N06](design-v1.md#n06) [C03](design-v1.md#c03) | [T03](design-v1.md#t03) | 已完成 | `b7113b5d7afd`、`e13963e65380` |
 | 1.2 | <a id="p-m05"></a>[M05 原子发布与回滚](design-v1.md#m05) | [M04](#p-m04) | 让读者只看到完整提交 | [N06](design-v1.md#n06) | [T03](design-v1.md#t03) | 已完成 | `e13963e65380`、`4367b00c59df` |
-| 1.2 | <a id="p-m06"></a>[M06 幂等与乱序保护](design-v1.md#m06) | [M05](#p-m05) | 重试不重复生效，旧批次不覆盖新批次 | [N06](design-v1.md#n06) | [T03](design-v1.md#t03) | 已完成 | `cf7bb6188d44`、`4367b00c59df` |
-| 1.2 | <a id="p-m07"></a>[M07 已发布版本读取](design-v1.md#m07) | [M04](#p-m04)、[M05](#p-m05) | 按完整范围键批量回读 | [N06](design-v1.md#n06) | [T03](design-v1.md#t03) | 已完成 | `4367b00c59df` |
+| 1.2 | <a id="p-m06"></a>[M06 幂等与乱序保护](design-v1.md#m06) | [M05](#p-m05) | 重试不重复生效，旧批次不覆盖新批次 | [N06](design-v1.md#n06) | [T03](design-v1.md#t03) | 待验收 | `cf7bb6188d44`、`4367b00c59df`、`b937dce61be0` |
+| 1.2 | <a id="p-m07"></a>[M07 已发布版本读取](design-v1.md#m07) | [M04](#p-m04)、[M05](#p-m05) | 按完整范围键批量回读 | [N06](design-v1.md#n06) | [T03](design-v1.md#t03) | 待验收 | `4367b00c59df`、`b937dce61be0` |
 | 1.3 | <a id="p-m08"></a>[M08 托管入口与参数](design-v1.md#m08) | [M01](#p-m01) | 只给 MySQL 注册目标及列属性 | [N07](design-v1.md#n07) [N08](design-v1.md#n08) [C04](design-v1.md#c04) [C05](design-v1.md#c05) [R03](design-v1.md#r03) | [T04](design-v1.md#t04) | 未登记 | — |
 | 1.3 | <a id="p-m09"></a>[M09 维护身份授权](design-v1.md#m09) | [M03](#p-m03)、[M08](#p-m08) | 保留原授权，再验证可见范围 | [C03](design-v1.md#c03) [C06](design-v1.md#c06) [R04](design-v1.md#r04) | [T05](design-v1.md#t05) | 未登记 | — |
 | 1.3 | <a id="p-m10"></a>[M10 MySQL 行数采集](design-v1.md#m10) | [M01](#p-m01)、[M08](#p-m08) | 声明整表行数并复用聚合 | [N02](design-v1.md#n02) [N08](design-v1.md#n08) [R05](design-v1.md#r05) | [T04](design-v1.md#t04) [T05](design-v1.md#t05) | 未登记 | — |
@@ -71,7 +71,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 文档基线 · P1-00 | 已集成 | `feature/phase1-docs-baseline` · `d9cc3d25d317` | 原始 `ba9150705165`，恢复 `de89d841e17c` | [本地核验](acceptance.md#results)，远端 CI 获单次例外 | P1-00-01、恢复原历史及本地合入已批准 | `b7e30ef33426` | I04 已关闭，已清理合并后的临时分支 |
 | 1.1 · P1-01 | 已集成 | `feature/phase1-statistics-scope` · `9ed3a8c66a7c` | [5 次代码、2 次文档提交](implementation.md#p1-01-handoff)，截至 `97573d417558` | [P1-00 技术验收通过](acceptance.md#p1-01-review)。[本地 T2](acceptance.md#p1-01-tests) 504 通过、5 既有跳过，CI 按授权跳过 | [已确认正式交付](decisions.md#p1-01-delivery)，已批准本地合入并保留功能分支 | `d0d3d47affdd` | T03 验证真实回读，M08 补测装配，I03 留存关闭时零访问证据 |
-| 1.2 · P1-02 | 待验收 | `feature/phase1-statistics-store` · `10a6b77c239b` | [4 次代码提交](../P1-02.md)，截至 `4367b00c59df` | [本地 T2](acceptance.md#p1-02-results) 共 523 项，518 通过、5 个既有跳过。T03 全部 14 项通过，未执行远端 CI | 已批准[启动、D9、D10 和存储预算](decisions.md#p1-02-start)，待确认交付 | — | [独立交接](../handover/phase1/P1-02.md)待 P1-00 复核。未合入，1.3 未启动 |
+| 1.2 · P1-02 | 待验收 | `feature/phase1-statistics-store` · `10a6b77c239b` | [5 次代码提交](../P1-02.md)，截至 `b937dce61be0` | [整改后 T2](acceptance.md#p1-02-r01) 共 526 项，521 通过、5 个既有跳过。T03 全部 17 项通过，未执行远端 CI | 已批准[启动、D9、D10 和存储预算](decisions.md#p1-02-start)，待确认交付 | — | [独立交接](../handover/phase1/P1-02.md)待 P1-00 复验 P1-02-R01。未合入，1.3 未启动 |
 | 1.3 · P1-03 | 未启动 | — | — | — | — | — | 核对 1.2 合入及 D11 |
 | 1.4 · P1-04 | 未启动 | — | — | — | — | — | 核对 1.3 合入及 [D12](decisions.md#d12-planning)，按[验收手册 3.5](acceptance.md#planning-reads)实测，参数待定 |
 | 1.5 · P1-05 | 未启动 | — | — | — | — | — | 核对 1.4 合入及真实缺项 |
@@ -91,5 +91,6 @@
 | I04 | 文档交接 | 合入点已核验全部 10 个文件和 669 处阶段 1 本地链接。同步上游后三处行号漂移，本轮按符号复核 [C02](design-v1.md#c02)、[C03](design-v1.md#c03)、[R06](design-v1.md#r06) | 已关闭。总体设计与需求中的 18 处跨仓库引用仍需同级 Presto 源码 |
 | I05 | 容器测试 | 最初未找到 Docker socket。负责人启动服务后，经授权核验 Docker 29.10.1，并运行 MySQL 8.0.41 原生统计测试 | 已关闭，见 [T0-04](acceptance.md#prep-t0)。此容器未重建阶段 0 的 `item` 数据 |
 | I06 | 存储操作超时 | M07 首轮仅靠 JDBC 网络超时，持锁时读写超过 1 秒和 5 秒。P1-02 增加服务端语句时限及清理余量 | [D12 复测及 T2](acceptance.md#p1-02-results)在本机通过。本地问题已关闭，查询路径的预算留待 1.4 决策 |
+| P1-02-R01 | M06、M07 验收阻断 | P1-00 首次验收暂不通过。代次正确但 UUID 非法的记录会进入读取结果并被复核误判为同代冲突。P1-02 在 `b937dce61be0` 修复 | [修复前复现、修复后 T03、T2 和定向 verify](acceptance.md#p1-02-r01)已完成。待 P1-00 复验确认，未关闭 |
 
 新增问题时记录发现轮次、受影响的模块和步骤、处理人、下一步及复验依据。关闭时保留原条目与结论。
