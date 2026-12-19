@@ -2,7 +2,7 @@
 
 [技术设计](design-v1.md) · [工程实施](implementation.md) · [研发进度](progress.md) · [技术决策](decisions.md) · **测试验收**
 
-**当前结论**　负责人已确认步骤 1.1 正式交付。M01–M03 已通过 [P1-00 技术验收](#p1-01-review)并[合入本地 `develop`](#p1-01-merge)。步骤 1.2 已完成[基线复核](#p1-02-tests)，T03 待执行，阶段 1 终验未执行。阶段 0 的 S01–S09 归档与各步实测结果见[证据索引](#results)。
+**当前结论**　负责人已确认步骤 1.1 正式交付。M01–M03 已通过 [P1-00 技术验收](#p1-01-review)并[合入本地 `develop`](#p1-01-merge)。步骤 1.2 [本地 T03 和回归通过](#p1-02-results)，待 P1-00 验收，阶段 1 终验未执行。阶段 0 的 S01–S09 归档与各步实测结果见[证据索引](#results)。
 
 **通过的关键证据**　从业务 `queryId` 能追到扫描节点实际使用的列去重值数（NDV）、统计来源和采集版本，并能与该身份的原生查询结果逐行核对。只有发布成功、`SHOW STATS` 有数或执行更快，均不足以判定通过。允许优化器保留原计划。
 
@@ -203,7 +203,7 @@ WHERE i_manager_id = 1;
 | P1-PREP 文档基线 | `ba9150705165` → `de89d841e17c` → `b7e30ef33426` | 本地已集成，负责人批准该次文档合入的 CI 例外 | [交接及 Git 复核](progress.md#handoff)，下方 P1-00-01 记录仅覆盖文档 |
 | P1-PREP 原生基线 | `b7e30ef33426` | 474 通过、5 跳过、0 失败、0 错误 | [20261213T092856Z](#prep-t0)，不计作 1.1 功能验收 |
 | 1.1 M01–M03 | `9ed3a8c66a7c` → `e02c9f2d11a8`（实测）→ `d0d3d47affdd`（合入） | [P1-00 技术验收通过](#p1-01-review)，[负责人已确认正式交付](decisions.md#p1-01-delivery) | [本地 T2](#p1-01-tests) · [逐文件改动](../P1-01.md) · [合入核验](#p1-01-merge) |
-| 1.2 M04–M07 | `10a6b77c239b`（起点） | 改前基线 504 通过、5 既有跳过。T03 未验证 | [P1-02 准入复核](#p1-02-tests) |
+| 1.2 M04–M07 | `10a6b77c239b` → `4367b00c59df` | T03 14 项通过，T2 共 518 通过、5 既有跳过、0 失败、0 错误。待验收 | [准入](#p1-02-tests) · [实测](#p1-02-results) · [逐文件清单](../P1-02.md) |
 | 1.3 M08–M11 | — | 未验证 | — |
 | 1.4 M12–M15 | — | 未验证 | — |
 | 1.5 M16–M18 | — | 未验证 | — |
@@ -330,6 +330,58 @@ T=TestAnalyzer,TestTableScanStatsRule,TestQueryStateMachine,TestTracingMetadata,
 **T0**　使用[1.1 的 M、T、S、B、A 变量](implementation.md#p1-01-handoff)，在起点执行 `./mvnw -o -pl "core/trino-spi,$M" -Dtest="$T,$S,$B,$A" airstyle:check test -fae -B -ntp`。退出码 0，7 个模块成功。18 个类共 509 项，504 通过、0 失败、0 错误、5 个既有跳过，逐类计数与 1.1 T2 一致。见 `T0.log`、`T0.exit`、`T0-summary.json` 和 `T0/`。
 
 **环境**　[D9、D12](decisions.md#p1-02-start) 已确认。首次拉取镜像时 Docker Hub 响应超时，重试成功。`docker image inspect postgres:18` 核对 arm64 和摘要 `sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579`，`docker run --rm --network none postgres:18 postgres --version` 返回 18.7（Debian 18.7-1.pgdg13+5）。此项仅核对镜像，不能代替真实发布测试。
+
+<a id="p1-02-results"></a>
+
+### 4.6　P1-02 步骤 1.2 实测 · 20261219T103644Z
+
+**结论**　2026-12-20 本地 T03、七模块回归和主模块定向打包验证通过。代码截至 `4367b00c59df`，工作树与[准入轮次](#p1-02-tests)相同。以下结果供 P1-00 独立复核，尚无负责人交付确认、远端 CI 或合入记录。
+
+**运行条件**　Trino 485-SNAPSHOT、Temurin 25.0.4、Maven 3.9.16、Docker 29.10.1。测试连接实际返回 PostgreSQL 18.7 和 pgJDBC 42.7.15。使用上节的 arm64 镜像。每轮新建独立 Testcontainers 实例，在 `managed_stats` 一次部署 001，每例清空测试表，容器关闭即销毁。初始化及故障注入使用容器建库账号，读取反例切换为只有 schema 使用权和表查询权的 `stats_reader`。该角色不能取序号或发布。未连接业务 PostgreSQL。W、R、X 的范围来自受控映射及测试访问控制，不能代替后续 MySQL 真实授权验收。
+
+**复现命令**　在仓库根执行。M、T、S、B、A 沿用[步骤 1.1 的变量](implementation.md#p1-01-handoff)。离线命令依赖已有 Maven 缓存。T03 仅需 Docker 和 PostgreSQL，跨模块回归还运行已有 MySQL 用例。
+
+```bash
+C=TestPostgresManagedStatisticsStore
+./mvnw -o -pl core/trino-main -Dtest="$C" -Dincludes='**/*PostgresManagedStatisticsStore.java' airstyle:format test -B -ntp
+./mvnw -o -pl "core/trino-spi,$M" -Dtest="$T,$S,$B,$A,$C" airstyle:check test -fae -B -ntp
+./mvnw -o -pl core/trino-main -Dtest="$C" airstyle:check verify -B -ntp
+```
+
+#### 执行记录
+
+下表轮次对应本机 `target/p1-02/20261219T103644Z/` 下的同名 `.log` 和 `.exit`。早期轮次按当时代码执行，累计用例不重复相加。方法、场景和预期见 [T03 映射](../P1-02.md#t03)。
+
+| 轮次 | 退出码 | 结果及处置 |
+| --- | --- | --- |
+| `docs-prep`、`decisions` | 各 0 | `./mvnw -o -pl docs test -B -ntp`，验证准入和决策记录对应的文档模块 |
+| `M04-red` → `M04` | 1 → 0 | 部署脚本缺失，初始化报错。增加 N05 后 2 项通过，提交 `b7113b5d7afd` |
+| `M05-red` → `M05` | 1 → 0 | 新存储类尚不存在，测试编译失败。实现预留和事务发布后 3 项通过，提交 `e13963e65380` |
+| `M06-red` → `M06` | 1 → 0 | 缺少分类和复核 API，测试编译失败。实现后 8 项通过，提交 `cf7bb6188d44` |
+| `M07-red` → `M07` | 1 → 0 | 缺少读接口和快照类型，测试编译失败。实现后 13 项通过，但持锁读写分别耗时 1,002 和 5,003 毫秒，超出 D12 预算 |
+| `D12-red`、`D12-repro` | 各 1 | 新测试引用了未命名的 lambda 参数，先修正测试编译。增加预算断言后 14 项中 `testLockTimeouts` 失败，锁等待为 1,005 和 5,003 毫秒 |
+| `D12` | 0 | 保留原预算和断言，加入服务端语句超时与网络清理余量。14 项全过，锁等待为 907 和 4,522 毫秒。与 M07 一起提交 `4367b00c59df` |
+| `T2` | 0 | 7 模块、19 类、523 项。518 通过、5 既有跳过、0 失败、0 错误。T03 14 项全过，持锁读写分别为 913 和 4,520 毫秒 |
+| `verify` | 0 | 主模块定向 14 项通过，持锁读写分别为 909 和 4,523 毫秒。确认 JAR 含存储类与字节一致的 001 脚本。按当前构建配置，SpotBugs 与 PMD 未执行 |
+| `docs-final` | 0 | `./mvnw -o -pl docs test -B -ntp` 通过。另对五份管理文档、代码清单和交接文档核对本地链接，862 处目标有效。14 个 T03 方法均与 Surefire 报告及源码对应 |
+
+**T2 对照**　逐类比较 18 个基线类的测试方法、出现次数和跳过状态，均一致。跳过项为 `TestAnalyzer.testInWithNumericTypes` 及 `TestMySqlTableStatisticsMySql8Histograms` 的 `testNotAnalyzed`、`testAverageColumnLength`、`testMaterializedView`、`testPartitionedTable`。T2 新增一类 14 项。原始报告及摘要见 `T0/`、`T2/`、`T0-summary.json`、`T2-summary.json`、`comparison.json`。打包核对见 `package.txt`，本地证据完整性见 `SHA256SUMS`。
+
+#### D12 时间与故障证据
+
+单次操作通过单调时钟计算剩余预算。登录时使用当次剩余时间，服务端 `statement_timeout` 取开连接时剩余毫秒的九成。每个阻塞阶段重新设置网络超时，保留最多 25 毫秒用于错误传播和关闭连接。提交异常后的自动复核沿用剩余写预算。事后独立 `confirmBatch` 使用读预算。获取连接耗尽调用方 50 毫秒预算的测试验证了超时和关闭。
+
+| 人工行数 | 预留代次（毫秒） | 发布（毫秒） | 读回（毫秒） |
+| --- | ---: | ---: | ---: |
+| 0 | 9.299 | 13.871 | 9.511 |
+| 18,000 | 8.530 | 9.488 | 9.923 |
+| 9,223,372,036,854,775,807 | 6.420 | 7.760 | 7.961 |
+
+耗时来自 T2 的 `testRoundTrip`，每个值各一次本机单键调用，含连接。仅为保护值验证，不据此推断生产性能或确定 1.4 预算。
+
+- **事务**　数据库触发器在写入后抛错，首写失败无记录，刷新失败保留旧行。提交前同步使用独立读连接，放行后再次查询。并发测试等待 `pg_locks` 确认竞争，覆盖旧批晚到和同批重试。
+- **回执**　JDBC 代理在真实提交或回滚后抛异常，覆盖缺失、原版、旧版、新版及复核不可用。复核使用新连接，未分配新代次。模拟的是客户端丢失提交应答，未进行物理断网或数据库主备切换。
+- **读取**　W、R 的键及返回值一致，异租户 X 和旧映射不命中。损坏批次不污染同次批读的合法键，已返回的快照不随刷新变化。空集未获取连接。此步未装配生产开关，完整业务查询关闭后库端零访问仍按 [I03](progress.md#issues) 跟踪。
 
 <a id="final"></a>
 

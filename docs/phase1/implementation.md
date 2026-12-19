@@ -125,7 +125,7 @@ P1-02 · 1.2 PostgreSQL 统计存储 · M04–M07
 ```text
 P1-03 · 1.3 MySQL 托管 ANALYZE · M08–M11
 分支 feature/phase1-mysql-analyze
-核对 D11。用真实 MySQL 与独立统计库执行 T04–T06。核对 COUNT(*)、撤权、取消、原事务失败和重复回调。通过统计库验值。
+先读 docs/handover/phase1/P1-02.md，核对 1.2 验收、交付、合入和负责人对 D11 的确认。用真实 MySQL 与独立统计库执行 T04–T06。核对 COUNT(*)、撤权、取消、原事务失败和重复回调。通过统计库验值。
 ```
 
 ```text
@@ -249,7 +249,7 @@ B=TestManagedStatisticsScope,TestManagedStatisticsConfig
 
 - **已确认决策**　沿用 [D1–D6](decisions.md#decisions)。[Q6/D7、Q7/D8](decisions.md#approved) 分别限定 SPI 增量和 W、R、X 的权限核验。管理员清单不能授予实际权限。
 - **实际变更及原因**　原生列缓存按逻辑名索引，JDBC 还可能忽略不支持的列。M01 保留原生事务客户端，另用源端 `MySqlClient` 和 `information_schema` 核对远端列名与顺序。未扩大 SPI 审批范围。1.1 通过测试显式传入原生句柄与独立核实的源身份，未安装 M08 工厂。
-- **待确认事项**　1.2 启动时由负责人按[决策台账](decisions.md#open)确认 D9 PostgreSQL 版本与依赖、D10 存储模型、事务、幂等和乱序语义、D12 统计库读写预算。
+- **交接后续**　1.2 已按[负责人决策](decisions.md#p1-02-start)确认 D9、D10 和 D12 存储预算。1.4 查询预算另审。
 - **影响模块**　M04、M07 应直接使用 `ScopeKey.encoded()`。M08 须保证两类客户端使用同一 catalog 和已核实的源身份。M09、M12 应按实际操作和身份重新核验范围。
 
 ### 6. 遗留问题
@@ -278,5 +278,22 @@ B=TestManagedStatisticsScope,TestManagedStatisticsConfig
 - **步骤验收结论**　P1-01 自验通过，[P1-00 独立技术验收通过](acceptance.md#p1-01-review)。阶段 1 终验尚未执行。
 - **负责人确认情况**　[已确认 1.1 正式交付](decisions.md#p1-01-delivery)。已批准本次跳过 CI、合入本地 `develop` 并保留功能分支。
 - **Git 集成情况**　[合入提交](acceptance.md#p1-01-merge) `d0d3d47affdd` 与功能分支交付点文件树一致，未推送。
-- **下一步准入条件**　1.1 已完成交付。1.2 启动时由 P1-00 核对[负责人决策](decisions.md#open)和[步骤交接表](progress.md#handoff)，确认准入后再安排研发。
+- **下一步准入条件**　1.1 已完成交付。P1-02 已核实合入与[启动授权](decisions.md#p1-02-start)，见[准入记录](acceptance.md#p1-02-tests)。
 - **下一聊天首个验证动作**　P1-02 在仓库根目录执行 `git merge-base --is-ancestor d0d3d47affdd develop`，确认退出码为 0，再按[交接文档](../handover/phase1/P1-01.md)复核 M03 接口与 T03 范围。
+
+<a id="p1-02-handoff"></a>
+
+## 6　阶段 1 研发交接记录 · P1-02 步骤 1.2
+
+**本地研发完成，待 P1-00 验收。** [独立交接文档](../handover/phase1/P1-02.md)记录交付边界、核验命令和遗留事项。[代码清单](../P1-02.md)逐文件映射 N05、N06、C03 和 T03。各次提交与状态以[进度台账](progress.md#deps)为准。
+
+### 维护环境和调用约束
+
+1. 在独立 PostgreSQL 18 实例上，由维护人一次执行 [001-row-count.sql](../../core/trino-main/src/main/resources/managedstats/001-row-count.sql)。脚本在事务内新建 schema、序列和当前表。若部署冲突，先核对已有对象，不重置序列、覆盖或清空已有表。业务代码不执行 DDL。
+2. 读取需要 schema 的 `USAGE` 和当前表的 `SELECT`。发布还需序列的 `USAGE` 和表上的 `INSERT`、`UPDATE`。统计库凭据由协调端提供。T03 用隔离容器的建库账号和受限读取角色验证，部署账号分离仍需在真实装配时验收。
+3. 用 M03 校验身份、目标和时效，传入完整 K。每个逻辑维护请求只调用一次 `reserveBatch`。保留原 `Measurement` 用于重放和复核。禁止给无法确认的提交重新发号。库中无旧批次台账。
+4. 使用[复现命令和证据](acceptance.md#p1-02-results)先核对 T03，再比对基线 18 个类。运行目录仅在原工作树中有效，其他工作树需重新执行。本步尚未装配生产服务。
+
+### 交付与准入
+
+P1-00 复核代码、测试、D12 超时实测和关闭路径的取证边界。负责人确认交付和授权合入后，按[分支规则](#git)执行。P1-03 在 `develop` 确认包含验收过的提交，并取得 D11 的独立决策后方可启动。此处不预设 Trino 最终提交、取消或断线时的维护结果。
