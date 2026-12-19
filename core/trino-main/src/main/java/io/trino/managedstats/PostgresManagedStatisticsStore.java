@@ -13,8 +13,10 @@
  */
 package io.trino.managedstats;
 
+import com.google.common.collect.ImmutableMap;
 import io.trino.managedstats.ManagedStatisticsScope.ScopeKey;
 
+import java.nio.ByteBuffer;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -24,6 +26,9 @@ import java.sql.SQLTimeoutException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
@@ -34,6 +39,7 @@ import static java.lang.System.nanoTime;
 import static java.sql.Connection.TRANSACTION_READ_COMMITTED;
 import static java.time.ZoneOffset.UTC;
 import static java.time.temporal.ChronoUnit.MICROS;
+import static java.util.Collections.nCopies;
 import static java.util.Objects.requireNonNull;
 import static java.util.concurrent.TimeUnit.NANOSECONDS;
 
@@ -43,6 +49,7 @@ import static java.util.concurrent.TimeUnit.NANOSECONDS;
  */
 public final class PostgresManagedStatisticsStore
 {
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(1);
     private static final Duration WRITE_TIMEOUT = Duration.ofSeconds(5);
     private static final String UPSERT =
             """
@@ -68,6 +75,9 @@ public final class PostgresManagedStatisticsStore
             properties.setProperty("password", password);
             // pgJDBC accepts fractional seconds. Never change the process-wide DriverManager timeout.
             properties.setProperty("loginTimeout", Double.toString(timeoutMillis / 1000.0));
+            // Cancel lock waits on the server before the socket deadline. Leave the final tenth
+            // for network transit, reporting the failure and releasing transaction resources.
+            properties.setProperty("options", "-c statement_timeout=" + Math.max(1, timeoutMillis * 9 / 10));
             return DriverManager.getConnection(jdbcUrl, properties);
         });
     }
@@ -116,6 +126,7 @@ public final class PostgresManagedStatisticsStore
                     // Classify while that lock is held, then release it without updating published_at.
                     Optional<Measurement> current = current(connection, measurement.batch().key(), deadline);
                     PublishResult result = classify(measurement, current, PublishResult.DUPLICATE);
+                    deadline.applyTo(connection);
                     connection.rollback();
                     return result;
                 }
@@ -123,6 +134,7 @@ public final class PostgresManagedStatisticsStore
             }
             catch (SQLException | RuntimeException failure) {
                 try {
+                    deadline.applyTo(connection);
                     connection.rollback();
                 }
                 catch (SQLException rollbackFailure) {
@@ -151,7 +163,7 @@ public final class PostgresManagedStatisticsStore
     public PublishResult confirmBatch(Measurement measurement)
             throws SQLException
     {
-        return confirmBatch(measurement, Deadline.after(WRITE_TIMEOUT));
+        return confirmBatch(measurement, Deadline.after(READ_TIMEOUT));
     }
 
     private PublishResult confirmBatch(Measurement measurement, Deadline deadline)
@@ -187,23 +199,89 @@ public final class PostgresManagedStatisticsStore
     private static Optional<Measurement> current(Connection connection, ScopeKey key, Deadline deadline)
             throws SQLException
     {
-        try (PreparedStatement statement = connection.prepareStatement(
+        Map<ScopeKey, Snapshot> snapshots = read(connection, Map.of(ByteBuffer.wrap(key.encoded()), key), deadline);
+        return Optional.ofNullable(snapshots.get(key)).map(Snapshot::measurement);
+    }
+
+    public Map<ScopeKey, Snapshot> readPublished(Collection<ScopeKey> keys)
+            throws SQLException
+    {
+        return readPublished(keys, READ_TIMEOUT);
+    }
+
+    /**
+     * One statement sees a consistent set of complete rows. The caller must authorize the keys
+     * first. A smaller remaining caller budget may shorten, but never extend, the read timeout.
+     */
+    public Map<ScopeKey, Snapshot> readPublished(Collection<ScopeKey> keys, Duration remaining)
+            throws SQLException
+    {
+        if (keys.isEmpty()) {
+            return ImmutableMap.of();
+        }
+        if (!remaining.isPositive()) {
+            throw new SQLTimeoutException("Managed statistics read budget exhausted");
+        }
+        Deadline deadline = Deadline.after(remaining.compareTo(READ_TIMEOUT) < 0 ? remaining : READ_TIMEOUT);
+        // ByteBuffer compares the full encoding by content. Only return the caller's actual keys,
+        // never a key inferred from a table name or an untrusted database row.
+        Map<ByteBuffer, ScopeKey> requested = new LinkedHashMap<>();
+        for (ScopeKey key : keys) {
+            deadline.remainingMillis();
+            requested.putIfAbsent(ByteBuffer.wrap(key.encoded()), key);
+        }
+        try (Connection connection = connections.open(deadline.remainingMillis())) {
+            return read(connection, requested, deadline);
+        }
+    }
+
+    private static Map<ScopeKey, Snapshot> read(Connection connection, Map<ByteBuffer, ScopeKey> requested, Deadline deadline)
+            throws SQLException
+    {
+        String sql =
                 """
-                SELECT generation, batch_id, collected_at, row_count
-                FROM managed_stats.current_table_stats WHERE scope_key = ?
-                """)) {
-            statement.setBytes(1, key.encoded());
+                SELECT scope_key, generation, batch_id, collected_at, published_at, row_count
+                FROM managed_stats.current_table_stats WHERE scope_key IN (%s)
+                """.formatted(String.join(", ", nCopies(requested.size(), "?")));
+        ImmutableMap.Builder<ScopeKey, Snapshot> snapshots = ImmutableMap.builder();
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            int index = 1;
+            for (ByteBuffer key : requested.keySet()) {
+                statement.setBytes(index++, key.array());
+            }
             deadline.applyTo(connection);
             try (ResultSet result = statement.executeQuery()) {
-                if (!result.next()) {
-                    return Optional.empty();
+                while (result.next()) {
+                    deadline.remainingMillis();
+                    ScopeKey key = requested.get(ByteBuffer.wrap(result.getBytes("scope_key")));
+                    if (key != null) {
+                        decode(key, result).ifPresent(snapshot -> snapshots.put(key, snapshot));
+                    }
                 }
-                deadline.remainingMillis();
-                return Optional.of(new Measurement(
-                        new Batch(key, result.getLong("generation"), result.getString("batch_id")),
-                        result.getObject("collected_at", OffsetDateTime.class).toInstant(),
-                        result.getLong("row_count")));
             }
+        }
+        deadline.remainingMillis();
+        return snapshots.buildOrThrow();
+    }
+
+    private static Optional<Snapshot> decode(ScopeKey key, ResultSet result)
+            throws SQLException
+    {
+        // A malformed row must neither look like a measured zero nor suppress other valid scopes.
+        Long generation = result.getObject("generation", Long.class);
+        String id = result.getString("batch_id");
+        Long rows = result.getObject("row_count", Long.class);
+        OffsetDateTime collected = result.getObject("collected_at", OffsetDateTime.class);
+        OffsetDateTime published = result.getObject("published_at", OffsetDateTime.class);
+        if (generation == null || id == null || rows == null || collected == null || published == null) {
+            return Optional.empty();
+        }
+        try {
+            Batch batch = new Batch(key, generation, id);
+            return Optional.of(new Snapshot(new Measurement(batch, collected.toInstant(), rows), published.toInstant()));
+        }
+        catch (IllegalArgumentException invalid) {
+            return Optional.empty();
         }
     }
 
@@ -248,6 +326,15 @@ public final class PostgresManagedStatisticsStore
         }
     }
 
+    public record Snapshot(Measurement measurement, Instant publishedAt)
+    {
+        public Snapshot
+        {
+            requireNonNull(measurement, "measurement is null");
+            requireNonNull(publishedAt, "publishedAt is null");
+        }
+    }
+
     public enum PublishResult
     {
         PUBLISHED,
@@ -284,7 +371,9 @@ public final class PostgresManagedStatisticsStore
         public void applyTo(Connection connection)
                 throws SQLException
         {
-            connection.setNetworkTimeout(Runnable::run, remainingMillis());
+            int remaining = remainingMillis();
+            // A socket timeout also needs time to propagate through pgJDBC and close the connection.
+            connection.setNetworkTimeout(Runnable::run, remaining - Math.min(25, remaining / 10));
         }
     }
 }

@@ -22,6 +22,7 @@ import io.trino.managedstats.ManagedStatisticsScope.ScopeKey;
 import io.trino.managedstats.PostgresManagedStatisticsStore.Batch;
 import io.trino.managedstats.PostgresManagedStatisticsStore.Measurement;
 import io.trino.managedstats.PostgresManagedStatisticsStore.PublishResult;
+import io.trino.managedstats.PostgresManagedStatisticsStore.Snapshot;
 import io.trino.security.AllowAllAccessControl;
 import io.trino.security.SecurityContext;
 import io.trino.spi.QueryId;
@@ -35,6 +36,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Execution;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -49,11 +51,13 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLTimeoutException;
 import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -64,9 +68,11 @@ import static io.trino.managedstats.ManagedStatisticsScope.Operation.MAINTAIN;
 import static io.trino.managedstats.ManagedStatisticsScope.Operation.READ;
 import static io.trino.spi.type.BigintType.BIGINT;
 import static io.trino.testing.assertions.Assert.assertEventually;
+import static java.lang.System.nanoTime;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.time.ZoneOffset.UTC;
 import static java.util.concurrent.Executors.newSingleThreadExecutor;
+import static java.util.concurrent.TimeUnit.NANOSECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -302,6 +308,8 @@ public class TestPostgresManagedStatisticsStore
         Measurement first = measurement(1);
         Measurement second = measurement(2);
         Measurement third = measurement(3);
+        assertThat(publishWithoutReceipt(first, Connection::rollback)).isEqualTo(PublishResult.UNKNOWN);
+        assertThat(current()).isEmpty();
         assertThat(publishWithoutReceipt(first, Connection::commit)).isEqualTo(PublishResult.PUBLISHED);
         assertThat(current()).contains(first);
         // A prior version does not prove whether the in-flight commit will still become visible.
@@ -321,15 +329,18 @@ public class TestPostgresManagedStatisticsStore
             throws SQLException
     {
         AtomicInteger opens = new AtomicInteger();
+        AtomicInteger initialTimeout = new AtomicInteger();
         try (Connection original = open()) {
-            PostgresManagedStatisticsStore unreliable = new PostgresManagedStatisticsStore(_ -> {
+            PostgresManagedStatisticsStore unreliable = new PostgresManagedStatisticsStore(timeout -> {
                 if (opens.incrementAndGet() == 1) {
+                    initialTimeout.set(timeout);
                     return interceptCommit(original, connection -> {
                         action.run(connection);
                         throw new SQLException("Lost commit acknowledgement");
                     });
                 }
                 assertThat(original.isClosed()).isTrue();
+                assertThat(timeout).isPositive().isLessThan(initialTimeout.get());
                 return open();
             });
             PublishResult result = unreliable.publish(value);
@@ -368,6 +379,176 @@ public class TestPostgresManagedStatisticsStore
             assertThat(result.next()).isTrue();
             return result.getObject(1, OffsetDateTime.class).toInstant();
         }
+    }
+
+    @Test
+    void testRoundTrip()
+            throws SQLException
+    {
+        assertThat(store.readPublished(List.of(writer))).isEmpty();
+        for (long rows : List.of(0L, 18_000L, Long.MAX_VALUE)) {
+            long start = nanoTime();
+            Batch batch = store.reserveBatch(writer);
+            long reserved = nanoTime();
+            Measurement value = new Measurement(batch, COLLECTED.plusNanos(789), rows);
+            assertThat(value.collectedAt()).isEqualTo(COLLECTED);
+            assertThat(store.publish(value)).isEqualTo(PublishResult.PUBLISHED);
+            long committed = nanoTime();
+            Map<ScopeKey, Snapshot> snapshots = store.readPublished(List.of(writer));
+            long fetched = nanoTime();
+            assertThat(snapshots).containsOnlyKeys(writer);
+            assertThat(snapshots.get(writer)).isEqualTo(new Snapshot(value, publishedAt()));
+            assertThat(current()).contains(value);
+            assertThat(store.publish(value)).isEqualTo(PublishResult.DUPLICATE);
+            log.info("T03 rows=%s reserve=%s us publish=%s us read=%s us",
+                    rows,
+                    NANOSECONDS.toMicros(reserved - start),
+                    NANOSECONDS.toMicros(committed - reserved),
+                    NANOSECONDS.toMicros(fetched - committed));
+        }
+    }
+
+    @Test
+    void testScopeIsolation(@TempDir Path directory)
+            throws Exception
+    {
+        ScopeKey reader = key(directory, "R", "tenant-1", "version-1");
+        ScopeKey other = key(directory, "X", "tenant-2", "version-1");
+        ScopeKey stale = key(directory, "R", "tenant-1", "version-0");
+        Measurement first = measurement(0);
+        store.publish(first);
+        Map<ScopeKey, Snapshot> cached = store.readPublished(List.of(writer));
+        // Cache and SQL must agree for W, R, X, R, including a mapping change and a zero count.
+        for (ScopeKey key : List.of(writer, reader, other, reader, stale)) {
+            assertThat(store.readPublished(List.of(key)).get(key)).isEqualTo(cached.get(key));
+        }
+        assertThat(cached).containsOnlyKeys(reader);
+        assertThat(cached).doesNotContainKeys(other, stale);
+        assertThatThrownBy(cached::clear).isInstanceOf(UnsupportedOperationException.class);
+
+        Measurement second = measurement(18_000);
+        store.publish(second);
+        assertThat(cached.get(reader).measurement()).isEqualTo(first);
+        assertThat(store.readPublished(List.of(reader, writer, other, stale))).containsOnlyKeys(reader)
+                .containsEntry(reader, new Snapshot(second, publishedAt()));
+    }
+
+    @Test
+    void testMixedBatch(@TempDir Path directory)
+            throws Exception
+    {
+        ScopeKey another = key(directory, "W", "tenant-2", "version-1");
+        ScopeKey damaged = key(directory, "W", "tenant-3", "version-1");
+        ScopeKey missing = key(directory, "W", "tenant-4", "version-1");
+        Measurement zero = measurement(0);
+        Measurement other = new Measurement(store.reserveBatch(another), COLLECTED, 18_000);
+        store.publish(zero);
+        store.publish(other);
+        store.publish(new Measurement(store.reserveBatch(damaged), COLLECTED, 1));
+        // Simulate an out-of-band write with a non-empty but incorrectly bound batch ID.
+        try (Connection connection = open();
+                PreparedStatement corrupt = connection.prepareStatement(
+                        "UPDATE managed_stats.current_table_stats SET batch_id = 'wrong' WHERE scope_key = ?")) {
+            corrupt.setBytes(1, damaged.encoded());
+            assertThat(corrupt.executeUpdate()).isEqualTo(1);
+        }
+        AtomicInteger opens = new AtomicInteger();
+        PostgresManagedStatisticsStore counting = new PostgresManagedStatisticsStore(timeout -> {
+            assertThat(timeout).isBetween(1, 1000);
+            opens.incrementAndGet();
+            return open();
+        });
+        assertThat(counting.readPublished(List.of())).isEmpty();
+        assertThatThrownBy(() -> counting.readPublished(List.of(writer), java.time.Duration.ZERO)).isInstanceOf(SQLTimeoutException.class);
+        assertThat(opens.get()).isZero();
+        Map<ScopeKey, Snapshot> values = counting.readPublished(List.of(writer, missing, damaged, another, writer));
+        assertThat(opens.get()).isOne();
+        assertThat(values).containsOnlyKeys(writer, another);
+        assertThat(values.get(writer).measurement()).isEqualTo(zero);
+        assertThat(values.get(another).measurement()).isEqualTo(other);
+    }
+
+    @Test
+    void testReadOnlyRole()
+            throws SQLException
+    {
+        Measurement value = measurement(18_000);
+        store.publish(value);
+        try (Connection connection = open();
+                Statement statement = connection.createStatement()) {
+            statement.execute(
+                    """
+                    CREATE ROLE stats_reader NOLOGIN;
+                    GRANT USAGE ON SCHEMA managed_stats TO stats_reader;
+                    GRANT SELECT ON managed_stats.current_table_stats TO stats_reader
+                    """);
+        }
+        PostgresManagedStatisticsStore readOnly = new PostgresManagedStatisticsStore(_ -> {
+            Connection connection = open();
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("SET ROLE stats_reader");
+                return connection;
+            }
+            catch (SQLException e) {
+                connection.close();
+                throw e;
+            }
+        });
+        assertThat(readOnly.readPublished(List.of(writer)).get(writer).measurement()).isEqualTo(value);
+        assertThatThrownBy(() -> readOnly.reserveBatch(writer)).isInstanceOf(SQLException.class).hasMessageContaining("permission denied");
+        assertThatThrownBy(() -> readOnly.publish(value)).isInstanceOf(SQLException.class).hasMessageContaining("permission denied");
+        assertThat(current()).contains(value);
+    }
+
+    @Test
+    void testConnectionAcquisitionUsesReadBudget()
+            throws SQLException
+    {
+        try (Connection slow = open()) {
+            PostgresManagedStatisticsStore delayed = new PostgresManagedStatisticsStore(timeout -> {
+                assertThat(timeout).isBetween(1, 50);
+                try (Statement statement = slow.createStatement()) {
+                    // Consume the caller budget inside acquisition, before executing the actual read.
+                    statement.execute("SELECT pg_sleep(0.1)");
+                }
+                return slow;
+            });
+            assertThatThrownBy(() -> delayed.readPublished(List.of(writer), java.time.Duration.ofMillis(50)))
+                    .isInstanceOf(SQLTimeoutException.class);
+            assertThat(slow.isClosed()).isTrue();
+        }
+    }
+
+    @Test
+    @Timeout(20)
+    void testLockTimeouts()
+            throws SQLException
+    {
+        Measurement first = measurement(0);
+        Measurement second = measurement(18_000);
+        store.publish(first);
+        try (Connection blocker = open();
+                Statement statement = blocker.createStatement()) {
+            blocker.setAutoCommit(false);
+            statement.execute("LOCK TABLE managed_stats.current_table_stats IN ACCESS EXCLUSIVE MODE");
+            try {
+                long start = nanoTime();
+                assertThatThrownBy(() -> store.readPublished(List.of(writer)))
+                        .isInstanceOfSatisfying(SQLException.class, failure -> assertThat(failure.getSQLState()).isIn("57014", "08006"));
+                long failedRead = nanoTime();
+                assertThatThrownBy(() -> store.publish(second))
+                        .isInstanceOfSatisfying(SQLException.class, failure -> assertThat(failure.getSQLState()).isIn("57014", "08006"));
+                long failedWrite = nanoTime();
+                log.info("T03 locked read=%s ms write=%s ms", NANOSECONDS.toMillis(failedRead - start), NANOSECONDS.toMillis(failedWrite - failedRead));
+                assertThat(failedRead - start).isLessThanOrEqualTo(SECONDS.toNanos(1));
+                assertThat(failedWrite - failedRead).isLessThanOrEqualTo(SECONDS.toNanos(5));
+            }
+            finally {
+                blocker.rollback();
+            }
+        }
+        assertThat(store.readPublished(List.of(writer)).get(writer).measurement()).isEqualTo(first);
+        assertThat(store.publish(second)).isEqualTo(PublishResult.PUBLISHED);
     }
 
     private Measurement measurement(long rows)
