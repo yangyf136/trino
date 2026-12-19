@@ -23,6 +23,8 @@ import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
 
@@ -103,13 +105,19 @@ public final class PostgresManagedStatisticsStore
     {
         requireNonNull(measurement, "measurement is null");
         Deadline deadline = Deadline.after(WRITE_TIMEOUT);
+        boolean commitAttempted = false;
         try (Connection connection = connections.open(deadline.remainingMillis())) {
             deadline.applyTo(connection);
             connection.setTransactionIsolation(TRANSACTION_READ_COMMITTED);
             connection.setAutoCommit(false);
             try {
                 if (!write(connection, measurement, deadline)) {
-                    throw new SQLException("Statistics generation did not advance");
+                    // ON CONFLICT locked the row, including when its WHERE condition was false.
+                    // Classify while that lock is held, then release it without updating published_at.
+                    Optional<Measurement> current = current(connection, measurement.batch().key(), deadline);
+                    PublishResult result = classify(measurement, current, PublishResult.DUPLICATE);
+                    connection.rollback();
+                    return result;
                 }
                 deadline.applyTo(connection);
             }
@@ -123,9 +131,79 @@ public final class PostgresManagedStatisticsStore
                 throw failure;
             }
 
-            // A commit failure may be a lost acknowledgement. Never report it as a known rollback.
+            commitAttempted = true;
             connection.commit();
             return PublishResult.PUBLISHED;
+        }
+        catch (SQLException failure) {
+            if (!commitAttempted) {
+                throw failure;
+            }
+            // The original connection has been closed. Committing may have succeeded even if
+            // its response was lost. Never allocate a replacement generation or retry the write.
+            return confirmBatch(measurement, deadline);
+        }
+    }
+
+    /**
+     * Explicit, read-only reconciliation of a previously unresolved batch.
+     */
+    public PublishResult confirmBatch(Measurement measurement)
+            throws SQLException
+    {
+        return confirmBatch(measurement, Deadline.after(WRITE_TIMEOUT));
+    }
+
+    private PublishResult confirmBatch(Measurement measurement, Deadline deadline)
+            throws SQLException
+    {
+        Optional<Measurement> current;
+        try (Connection connection = connections.open(deadline.remainingMillis())) {
+            current = current(connection, measurement.batch().key(), deadline);
+        }
+        catch (SQLException unavailable) {
+            return PublishResult.UNKNOWN;
+        }
+        return classify(measurement, current, PublishResult.PUBLISHED);
+    }
+
+    private static PublishResult classify(Measurement attempted, Optional<Measurement> current, PublishResult match)
+            throws SQLException
+    {
+        // An older row or a miss cannot disprove an in-flight commit. A newer row says
+        // nothing about whether this batch was once current, only that it must not be replayed.
+        if (current.isEmpty() || current.get().batch().generation() < attempted.batch().generation()) {
+            return PublishResult.UNKNOWN;
+        }
+        if (current.get().batch().generation() > attempted.batch().generation()) {
+            return PublishResult.SUPERSEDED;
+        }
+        if (!current.get().equals(attempted)) {
+            throw new SQLException("Conflicting statistics for the same generation");
+        }
+        return match;
+    }
+
+    private static Optional<Measurement> current(Connection connection, ScopeKey key, Deadline deadline)
+            throws SQLException
+    {
+        try (PreparedStatement statement = connection.prepareStatement(
+                """
+                SELECT generation, batch_id, collected_at, row_count
+                FROM managed_stats.current_table_stats WHERE scope_key = ?
+                """)) {
+            statement.setBytes(1, key.encoded());
+            deadline.applyTo(connection);
+            try (ResultSet result = statement.executeQuery()) {
+                if (!result.next()) {
+                    return Optional.empty();
+                }
+                deadline.remainingMillis();
+                return Optional.of(new Measurement(
+                        new Batch(key, result.getLong("generation"), result.getString("batch_id")),
+                        result.getObject("collected_at", OffsetDateTime.class).toInstant(),
+                        result.getLong("row_count")));
+            }
         }
     }
 
@@ -172,7 +250,10 @@ public final class PostgresManagedStatisticsStore
 
     public enum PublishResult
     {
-        PUBLISHED
+        PUBLISHED,
+        DUPLICATE,
+        SUPERSEDED,
+        UNKNOWN,
     }
 
     @FunctionalInterface

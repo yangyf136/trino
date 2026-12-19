@@ -15,9 +15,11 @@ package io.trino.managedstats;
 
 import com.google.common.io.Resources;
 import io.airlift.log.Logger;
+import io.airlift.units.Duration;
 import io.trino.connector.CatalogHandle;
 import io.trino.managedstats.ManagedStatisticsScope.Scope;
 import io.trino.managedstats.ManagedStatisticsScope.ScopeKey;
+import io.trino.managedstats.PostgresManagedStatisticsStore.Batch;
 import io.trino.managedstats.PostgresManagedStatisticsStore.Measurement;
 import io.trino.managedstats.PostgresManagedStatisticsStore.PublishResult;
 import io.trino.security.AllowAllAccessControl;
@@ -53,12 +55,19 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static io.trino.managedstats.ManagedStatisticsScope.Operation.MAINTAIN;
 import static io.trino.managedstats.ManagedStatisticsScope.Operation.READ;
 import static io.trino.spi.type.BigintType.BIGINT;
+import static io.trino.testing.assertions.Assert.assertEventually;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.time.ZoneOffset.UTC;
+import static java.util.concurrent.Executors.newSingleThreadExecutor;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
@@ -210,6 +219,157 @@ public class TestPostgresManagedStatisticsStore
         assertThat(current()).contains(second);
     }
 
+    @Test
+    void testDuplicateAndConflict()
+            throws SQLException
+    {
+        Measurement first = measurement(18_000);
+        assertThat(store.publish(first)).isEqualTo(PublishResult.PUBLISHED);
+        Instant published = publishedAt();
+        assertThat(store.publish(first)).isEqualTo(PublishResult.DUPLICATE);
+        assertThat(publishedAt()).isEqualTo(published);
+
+        Batch batch = first.batch();
+        assertThatThrownBy(() -> new Batch(writer, batch.generation() + 1, batch.id())).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Measurement(batch, COLLECTED, -1)).isInstanceOf(IllegalArgumentException.class);
+        for (Measurement conflicting : List.of(
+                new Measurement(batch, COLLECTED, 1),
+                new Measurement(batch, COLLECTED.plusSeconds(1), 18_000),
+                new Measurement(new Batch(writer, batch.generation(), batch.generation() + ":other"), COLLECTED, 18_000))) {
+            assertThatThrownBy(() -> store.publish(conflicting)).isInstanceOf(SQLException.class).hasMessageContaining("Conflicting");
+        }
+        assertThat(current()).contains(first);
+        assertThat(publishedAt()).isEqualTo(published);
+    }
+
+    @Test
+    void testOlderBatchFinishesLast()
+            throws Exception
+    {
+        Measurement older = measurement(10);
+        Measurement newer = measurement(20);
+        assertThat(newer.batch().generation()).isGreaterThan(older.batch().generation());
+        assertThat(publishConcurrently(newer, older)).isEqualTo(PublishResult.SUPERSEDED);
+        assertThat(store.publish(older)).isEqualTo(PublishResult.SUPERSEDED);
+        assertThat(current()).contains(newer);
+    }
+
+    @Test
+    void testConcurrentRetry()
+            throws Exception
+    {
+        Measurement value = measurement(0);
+        assertThat(publishConcurrently(value, value)).isEqualTo(PublishResult.DUPLICATE);
+        assertThat(current()).contains(value);
+    }
+
+    private PublishResult publishConcurrently(Measurement winner, Measurement delayed)
+            throws Exception
+    {
+        CountDownLatch written = new CountDownLatch(1);
+        try (ExecutorService executor = newSingleThreadExecutor()) {
+            Future<PublishResult> competing = executor.submit(() -> {
+                assertThat(written.await(5, SECONDS)).isTrue();
+                return store.publish(delayed);
+            });
+            PostgresManagedStatisticsStore paused = new PostgresManagedStatisticsStore(_ -> interceptCommit(open(), connection -> {
+                written.countDown();
+                // Wait for PostgreSQL itself to confirm the second writer is blocked by this transaction.
+                try (Statement statement = connection.createStatement()) {
+                    assertEventually(new Duration(3, SECONDS), () -> {
+                        try (ResultSet result = statement.executeQuery(
+                                """
+                                SELECT EXISTS (SELECT FROM pg_locks
+                                WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))
+                                """)) {
+                            assertThat(result.next()).isTrue();
+                            assertThat(result.getBoolean(1)).isTrue();
+                        }
+                    });
+                }
+                assertThat(current()).isEmpty();
+                connection.commit();
+            }));
+            assertThat(paused.publish(winner)).isEqualTo(PublishResult.PUBLISHED);
+            return competing.get(5, SECONDS);
+        }
+    }
+
+    @Test
+    void testLostAcknowledgement()
+            throws SQLException
+    {
+        Measurement first = measurement(1);
+        Measurement second = measurement(2);
+        Measurement third = measurement(3);
+        assertThat(publishWithoutReceipt(first, Connection::commit)).isEqualTo(PublishResult.PUBLISHED);
+        assertThat(current()).contains(first);
+        // A prior version does not prove whether the in-flight commit will still become visible.
+        assertThat(publishWithoutReceipt(second, connection -> {
+            assertThat(current()).contains(first);
+            connection.rollback();
+        })).isEqualTo(PublishResult.UNKNOWN);
+        assertThat(current()).contains(first);
+        assertThat(publishWithoutReceipt(second, connection -> {
+            connection.commit();
+            assertThat(store.publish(third)).isEqualTo(PublishResult.PUBLISHED);
+        })).isEqualTo(PublishResult.SUPERSEDED);
+        assertThat(current()).contains(third);
+    }
+
+    private PublishResult publishWithoutReceipt(Measurement value, Commit action)
+            throws SQLException
+    {
+        AtomicInteger opens = new AtomicInteger();
+        try (Connection original = open()) {
+            PostgresManagedStatisticsStore unreliable = new PostgresManagedStatisticsStore(_ -> {
+                if (opens.incrementAndGet() == 1) {
+                    return interceptCommit(original, connection -> {
+                        action.run(connection);
+                        throw new SQLException("Lost commit acknowledgement");
+                    });
+                }
+                assertThat(original.isClosed()).isTrue();
+                return open();
+            });
+            PublishResult result = unreliable.publish(value);
+            assertThat(opens.get()).isEqualTo(2);
+            return result;
+        }
+    }
+
+    @Test
+    void testConfirmationUnavailable()
+            throws SQLException
+    {
+        Measurement value = measurement(18_000);
+        AtomicInteger opens = new AtomicInteger();
+        PostgresManagedStatisticsStore unavailable = new PostgresManagedStatisticsStore(_ -> {
+            if (opens.incrementAndGet() == 1) {
+                return interceptCommit(open(), connection -> {
+                    connection.commit();
+                    throw new SQLException("Lost commit acknowledgement");
+                });
+            }
+            throw new SQLException("Confirmation unavailable");
+        });
+        assertThat(unavailable.publish(value)).isEqualTo(PublishResult.UNKNOWN);
+        assertThat(opens.get()).isEqualTo(2);
+        assertThat(current()).contains(value);
+        assertThat(store.confirmBatch(value)).isEqualTo(PublishResult.PUBLISHED);
+    }
+
+    private Instant publishedAt()
+            throws SQLException
+    {
+        try (Connection connection = open();
+                Statement statement = connection.createStatement();
+                ResultSet result = statement.executeQuery("SELECT published_at FROM managed_stats.current_table_stats")) {
+            assertThat(result.next()).isTrue();
+            return result.getObject(1, OffsetDateTime.class).toInstant();
+        }
+    }
+
     private Measurement measurement(long rows)
             throws SQLException
     {
@@ -232,7 +392,7 @@ public class TestPostgresManagedStatisticsStore
                     return Optional.empty();
                 }
                 return Optional.of(new Measurement(
-                        new PostgresManagedStatisticsStore.Batch(writer, result.getLong("generation"), result.getString("batch_id")),
+                        new Batch(writer, result.getLong("generation"), result.getString("batch_id")),
                         result.getObject("collected_at", OffsetDateTime.class).toInstant(),
                         result.getLong("row_count")));
             }
