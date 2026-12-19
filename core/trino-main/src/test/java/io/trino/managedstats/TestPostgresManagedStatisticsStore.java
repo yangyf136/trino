@@ -18,6 +18,8 @@ import io.airlift.log.Logger;
 import io.trino.connector.CatalogHandle;
 import io.trino.managedstats.ManagedStatisticsScope.Scope;
 import io.trino.managedstats.ManagedStatisticsScope.ScopeKey;
+import io.trino.managedstats.PostgresManagedStatisticsStore.Measurement;
+import io.trino.managedstats.PostgresManagedStatisticsStore.PublishResult;
 import io.trino.security.AllowAllAccessControl;
 import io.trino.security.SecurityContext;
 import io.trino.spi.QueryId;
@@ -36,6 +38,8 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -69,12 +73,14 @@ public class TestPostgresManagedStatisticsStore
 
     private final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18");
     private ScopeKey writer;
+    private PostgresManagedStatisticsStore store;
 
     @BeforeAll
     void setUp(@TempDir Path directory)
             throws Exception
     {
         postgres.start();
+        store = new PostgresManagedStatisticsStore(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
         try (Connection connection = open();
                 Statement statement = connection.createStatement()) {
             log.info("PostgreSQL %s, JDBC %s", connection.getMetaData().getDatabaseProductVersion(), connection.getMetaData().getDriverVersion());
@@ -158,6 +164,103 @@ public class TestPostgresManagedStatisticsStore
             insert.setLong(5, 18_000);
             assertThat(insert.executeUpdate()).isEqualTo(1);
         }
+    }
+
+    @Test
+    void testAtomicRollback()
+            throws SQLException
+    {
+        Measurement first = measurement(0);
+        Measurement second = measurement(18_000);
+        try (Connection connection = open();
+                Statement statement = connection.createStatement()) {
+            // Throw after the row has been written, before the transaction can commit.
+            statement.execute(
+                    """
+                    CREATE FUNCTION managed_stats.reject_write() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN
+                        RAISE EXCEPTION 'injected failure';
+                    END
+                    $$;
+                    CREATE TRIGGER reject_write AFTER INSERT OR UPDATE ON managed_stats.current_table_stats
+                    FOR EACH ROW EXECUTE FUNCTION managed_stats.reject_write()
+                    """);
+            try {
+                assertThatThrownBy(() -> store.publish(first)).isInstanceOf(SQLException.class).hasMessageContaining("injected failure");
+                assertThat(current()).isEmpty();
+                statement.execute("ALTER TABLE managed_stats.current_table_stats DISABLE TRIGGER reject_write");
+                assertThat(store.publish(first)).isEqualTo(PublishResult.PUBLISHED);
+                statement.execute("ALTER TABLE managed_stats.current_table_stats ENABLE TRIGGER reject_write");
+                assertThatThrownBy(() -> store.publish(second)).isInstanceOf(SQLException.class).hasMessageContaining("injected failure");
+                assertThat(current()).contains(first);
+            }
+            finally {
+                statement.execute("DROP FUNCTION managed_stats.reject_write() CASCADE");
+            }
+        }
+
+        // Replaying the original reservation is safe after a known rollback.
+        PostgresManagedStatisticsStore paused = new PostgresManagedStatisticsStore(_ -> interceptCommit(open(), connection -> {
+            assertThat(connection.getTransactionIsolation()).isEqualTo(Connection.TRANSACTION_READ_COMMITTED);
+            assertThat(connection.getAutoCommit()).isFalse();
+            assertThat(current()).contains(first);
+            connection.commit();
+        }));
+        assertThat(paused.publish(second)).isEqualTo(PublishResult.PUBLISHED);
+        assertThat(current()).contains(second);
+    }
+
+    private Measurement measurement(long rows)
+            throws SQLException
+    {
+        return new Measurement(store.reserveBatch(writer), COLLECTED, rows);
+    }
+
+    // Observe the committed row through independent JDBC, even when the store's own reader is under test.
+    private Optional<Measurement> current()
+            throws SQLException
+    {
+        try (Connection connection = open();
+                PreparedStatement select = connection.prepareStatement(
+                        """
+                        SELECT generation, batch_id, collected_at, row_count
+                        FROM managed_stats.current_table_stats WHERE scope_key = ?
+                        """)) {
+            select.setBytes(1, writer.encoded());
+            try (ResultSet result = select.executeQuery()) {
+                if (!result.next()) {
+                    return Optional.empty();
+                }
+                return Optional.of(new Measurement(
+                        new PostgresManagedStatisticsStore.Batch(writer, result.getLong("generation"), result.getString("batch_id")),
+                        result.getObject("collected_at", OffsetDateTime.class).toInstant(),
+                        result.getLong("row_count")));
+            }
+        }
+    }
+
+    @FunctionalInterface
+    private interface Commit
+    {
+        void run(Connection connection)
+                throws SQLException;
+    }
+
+    // Only intercept the commit boundary. All statements and transaction effects use the real server.
+    private static Connection interceptCommit(Connection connection, Commit commit)
+    {
+        return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (_, method, args) -> {
+            if (method.getName().equals("commit")) {
+                commit.run(connection);
+                return null;
+            }
+            try {
+                return method.invoke(connection, args);
+            }
+            catch (InvocationTargetException e) {
+                throw e.getCause();
+            }
+        });
     }
 
     private Connection open()
