@@ -2,7 +2,7 @@
 
 [技术设计](design-v1.md) · [工程实施](implementation.md) · [研发进度](progress.md) · [技术决策](decisions.md) · **测试验收**
 
-**当前结论**　负责人已确认步骤 1.1 正式交付。M01–M03 已通过 [P1-00 技术验收](#p1-01-review)并[合入本地 `develop`](#p1-01-merge)。步骤 1.2 未启动，阶段 1 终验未执行。阶段 0 的 S01–S09 归档与各步实测结果见[证据索引](#results)。
+**当前结论**　负责人已确认步骤 1.1 正式交付。M01–M03 已通过 [P1-00 技术验收](#p1-01-review)并[合入本地 `develop`](#p1-01-merge)。步骤 1.2 已完成[基线复核](#p1-02-tests)，T03 待执行，阶段 1 终验未执行。阶段 0 的 S01–S09 归档与各步实测结果见[证据索引](#results)。
 
 **通过的关键证据**　从业务 `queryId` 能追到扫描节点实际使用的列去重值数（NDV）、统计来源和采集版本，并能与该身份的原生查询结果逐行核对。只有发布成功、`SHOW STATS` 有数或执行更快，均不足以判定通过。允许优化器保留原计划。
 
@@ -203,7 +203,7 @@ WHERE i_manager_id = 1;
 | P1-PREP 文档基线 | `ba9150705165` → `de89d841e17c` → `b7e30ef33426` | 本地已集成，负责人批准该次文档合入的 CI 例外 | [交接及 Git 复核](progress.md#handoff)，下方 P1-00-01 记录仅覆盖文档 |
 | P1-PREP 原生基线 | `b7e30ef33426` | 474 通过、5 跳过、0 失败、0 错误 | [20261213T092856Z](#prep-t0)，不计作 1.1 功能验收 |
 | 1.1 M01–M03 | `9ed3a8c66a7c` → `e02c9f2d11a8`（实测）→ `d0d3d47affdd`（合入） | [P1-00 技术验收通过](#p1-01-review)，[负责人已确认正式交付](decisions.md#p1-01-delivery) | [本地 T2](#p1-01-tests) · [逐文件改动](../P1-01.md) · [合入核验](#p1-01-merge) |
-| 1.2 M04–M07 | — | 未验证 | — |
+| 1.2 M04–M07 | `10a6b77c239b`（起点） | 改前基线 504 通过、5 既有跳过。T03 未验证 | [P1-02 准入复核](#p1-02-tests) |
 | 1.3 M08–M11 | — | 未验证 | — |
 | 1.4 M12–M15 | — | 未验证 | — |
 | 1.5 M16–M18 | — | 未验证 | — |
@@ -319,7 +319,17 @@ T=TestAnalyzer,TestTableScanStatsRule,TestQueryStateMachine,TestTracingMetadata,
 
 **正式交付**　[负责人已确认 1.1 正式交付](decisions.md#p1-01-delivery)。本地合入、跳过 CI 和保留功能分支的授权见[合入记录](#p1-01-merge)。按[现行代码管理规范](../code-manage.md#合并顺序)，CI 不阻塞准入。
 
-**下一步**　1.2 未启动。启动时由负责人确认 [D9、D10 和 D12 的相关事项](decisions.md#open)，P1-00 核对决策与[交接记录](progress.md#handoff)后再安排 M04–M07 研发。
+<a id="p1-02-tests"></a>
+
+### 4.5　P1-02 准入复核和测试记录
+
+2026-12-19，`feature/phase1-statistics-store`。本地目录 `target/p1-02/20261219T103644Z/`，构建产物不入库。
+
+**交接复核**　[独立交接文档](../handover/phase1/P1-01.md)第 8 节保留提交当时的状态，后续以 [P1-00 验收](#p1-01-review)、[负责人确认](decisions.md#p1-01-delivery)和[合入记录](#p1-01-merge)为准。`develop` 与 `origin/develop` 均为 `10a6b77c239b`，包含 `97573d417558` 和 `d0d3d47affdd`。合入点与第二父提交的树一致，其后至起点只改文档。改前核对 1.1 的 15 份文件摘要和 T2 的 18 份 XML，均一致。旧 XML 已另存于本轮 `P1-01/`。
+
+**T0**　使用[1.1 的 M、T、S、B、A 变量](implementation.md#p1-01-handoff)，在起点执行 `./mvnw -o -pl "core/trino-spi,$M" -Dtest="$T,$S,$B,$A" airstyle:check test -fae -B -ntp`。退出码 0，7 个模块成功。18 个类共 509 项，504 通过、0 失败、0 错误、5 个既有跳过，逐类计数与 1.1 T2 一致。见 `T0.log`、`T0.exit`、`T0-summary.json` 和 `T0/`。
+
+**环境**　[D9、D12](decisions.md#p1-02-start) 已确认。首次拉取镜像时 Docker Hub 响应超时，重试成功。`docker image inspect postgres:18` 核对 arm64 和摘要 `sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579`，`docker run --rm --network none postgres:18 postgres --version` 返回 18.7（Debian 18.7-1.pgdg13+5）。此项仅核对镜像，不能代替真实发布测试。
 
 <a id="final"></a>
 

@@ -2,7 +2,7 @@
 
 [技术设计](design-v1.md) · [工程实施](implementation.md) · **研发进度** · [技术决策](decisions.md) · [测试验收](acceptance.md)
 
-**2026-12-19 集成进度**　P1-01 步骤 1.1 已合入本地 `develop`（`d0d3d47affdd`）。负责人批准本次跳过 CI 并保留功能分支。1.2 未启动，P1-02 先核对[独立交接文档](../handover/phase1/P1-01.md)。
+**2026-12-19 集成进度**　P1-01 步骤 1.1 已合入本地 `develop`（`d0d3d47affdd`）。负责人批准本次跳过 CI 并保留功能分支。P1-02 已核对[独立交接文档](../handover/phase1/P1-01.md)并完成[基线复核](acceptance.md#p1-02-tests)。D10 待单独确认。
 
 **2026-12-13 基线审查**　阶段 0 的[实测归档](acceptance.md#baseline)使用源码 `dbe38e991110`。本轮 P1-01 准入复核基于本地 `develop` 的 `b7e30ef33426`。1.1 的本地交付见[代码清单](../P1-01.md)和[回归记录](acceptance.md#p1-01-tests)。`—` 表示尚无记录。
 
@@ -71,7 +71,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 文档基线 · P1-00 | 已集成 | `feature/phase1-docs-baseline` · `d9cc3d25d317` | 原始 `ba9150705165`，恢复 `de89d841e17c` | [本地核验](acceptance.md#results)，远端 CI 获单次例外 | P1-00-01、恢复原历史及本地合入已批准 | `b7e30ef33426` | I04 已关闭，已清理合并后的临时分支 |
 | 1.1 · P1-01 | 已集成 | `feature/phase1-statistics-scope` · `9ed3a8c66a7c` | [5 次代码、2 次文档提交](implementation.md#p1-01-handoff)，截至 `97573d417558` | [P1-00 技术验收通过](acceptance.md#p1-01-review)。[本地 T2](acceptance.md#p1-01-tests) 504 通过、5 既有跳过，CI 按授权跳过 | [已确认正式交付](decisions.md#p1-01-delivery)，已批准本地合入并保留功能分支 | `d0d3d47affdd` | T03 验证真实回读，M08 补测装配，I03 留存关闭时零访问证据 |
-| 1.2 · P1-02 | 未启动 | — | — | — | — | — | 可按[交接文档](../handover/phase1/P1-01.md)复核基线和 M03 键契约。启动时由负责人确认 [D9、D10 和 D12 的相关事项](decisions.md#open) |
+| 1.2 · P1-02 | 准入准备 | `feature/phase1-statistics-store` · `10a6b77c239b` | — | [T0](acceptance.md#p1-02-tests) 504 通过、5 既有跳过。未执行 T03 或远端 CI | 已批准 [D9 和 D12 统计库预算](decisions.md#p1-02-start) | — | D10 待确认，未启动 M04–M07 编码 |
 | 1.3 · P1-03 | 未启动 | — | — | — | — | — | 核对 1.2 合入及 D11 |
 | 1.4 · P1-04 | 未启动 | — | — | — | — | — | 核对 1.3 合入及 [D12](decisions.md#d12-planning)，按[验收手册 3.5](acceptance.md#planning-reads)实测，参数待定 |
 | 1.5 · P1-05 | 未启动 | — | — | — | — | — | 核对 1.4 合入及真实缺项 |
