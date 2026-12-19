@@ -309,8 +309,14 @@ public final class PostgresManagedStatisticsStore
             requireNonNull(key, "key is null");
             requireNonNull(id, "id is null");
             checkArgument(generation > 0, "generation must be positive");
-            // Include the reservation in the stable identifier so it cannot be reused with a newer generation.
-            checkArgument(id.startsWith(generation + ":") && !id.substring(id.indexOf(':') + 1).isBlank(), "Invalid statistics batch");
+            String prefix = generation + ":";
+            checkArgument(id.startsWith(prefix), "Invalid statistics batch generation");
+
+            // UUID.fromString also accepts abbreviated groups. Require the full 8-4-4-4-12
+            // representation and the version and variant produced by UUID.randomUUID().
+            String suffix = id.substring(prefix.length());
+            UUID uuid = UUID.fromString(suffix);
+            checkArgument(uuid.version() == 4 && uuid.variant() == 2 && uuid.toString().equalsIgnoreCase(suffix), "Invalid statistics batch UUID");
         }
     }
 

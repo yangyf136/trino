@@ -59,6 +59,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -241,7 +242,7 @@ public class TestPostgresManagedStatisticsStore
         for (Measurement conflicting : List.of(
                 new Measurement(batch, COLLECTED, 1),
                 new Measurement(batch, COLLECTED.plusSeconds(1), 18_000),
-                new Measurement(new Batch(writer, batch.generation(), batch.generation() + ":other"), COLLECTED, 18_000))) {
+                new Measurement(new Batch(writer, batch.generation(), batch.generation() + ":" + UUID.randomUUID()), COLLECTED, 18_000))) {
             assertThatThrownBy(() -> store.publish(conflicting)).isInstanceOf(SQLException.class).hasMessageContaining("Conflicting");
         }
         assertThat(current()).contains(first);
@@ -466,6 +467,67 @@ public class TestPostgresManagedStatisticsStore
         assertThat(values).containsOnlyKeys(writer, another);
         assertThat(values.get(writer).measurement()).isEqualTo(zero);
         assertThat(values.get(another).measurement()).isEqualTo(other);
+    }
+
+    @Test
+    void testMixedBatchWithInvalidUuid(@TempDir Path directory)
+            throws Exception
+    {
+        ScopeKey damaged = key(directory, "W", "tenant-2", "version-1");
+        Measurement valid = measurement(0);
+        assertThat(store.publish(valid)).isEqualTo(PublishResult.PUBLISHED);
+        assertThat(store.publish(new Measurement(store.reserveBatch(damaged), COLLECTED, 18_000))).isEqualTo(PublishResult.PUBLISHED);
+        corruptBatchUuid(damaged);
+
+        Map<ScopeKey, Snapshot> values = store.readPublished(List.of(damaged, writer));
+        assertThat(values).containsOnlyKeys(writer);
+        assertThat(values.get(writer).measurement()).isEqualTo(valid);
+    }
+
+    @Test
+    void testConfirmBatchWithInvalidUuid()
+            throws SQLException
+    {
+        Measurement value = measurement(18_000);
+        assertThat(store.publish(value)).isEqualTo(PublishResult.PUBLISHED);
+        assertThat(store.confirmBatch(value)).isEqualTo(PublishResult.PUBLISHED);
+        corruptBatchUuid(writer);
+        assertThat(store.confirmBatch(value)).isEqualTo(PublishResult.UNKNOWN);
+    }
+
+    private void corruptBatchUuid(ScopeKey key)
+            throws SQLException
+    {
+        // Preserve the exact generation prefix so a prefix-only check cannot catch this corruption.
+        try (Connection connection = open();
+                PreparedStatement corrupt = connection.prepareStatement(
+                        """
+                        UPDATE managed_stats.current_table_stats
+                        SET batch_id = generation::text || ':wrong' WHERE scope_key = ?
+                        """)) {
+            corrupt.setBytes(1, key.encoded());
+            assertThat(corrupt.executeUpdate()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void testBatchIdFormat()
+    {
+        String uuid = "12345678-1234-4abc-8def-123456789abc";
+        assertThat(new Batch(writer, 7, "7:" + uuid).id()).isEqualTo("7:" + uuid);
+        for (String invalid : List.of(
+                "7:wrong",
+                "7:1-2-4000-8000-3",
+                "7:12345678-1234-4abc-8def-123456789abz",
+                "7:12345678-1234-1abc-8def-123456789abc",
+                "7:12345678-1234-4abc-0def-123456789abc",
+                "7:" + uuid + ":extra",
+                "07:" + uuid,
+                "8:" + uuid)) {
+            assertThatThrownBy(() -> new Batch(writer, 7, invalid))
+                    .as("batch ID %s", invalid)
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
     @Test
