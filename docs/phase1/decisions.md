@@ -45,7 +45,7 @@
 
 | 最迟时间 | 需要落实的事项 | 核验依据 |
 | --- | --- | --- |
-| 1.2 开始前 | D9 PostgreSQL 版本及 [C03](design-v1.md#c03) 依赖，D10 存储模型、事务、幂等和乱序语义，D12 统计库读写预算 | M04–M07、T03，注明版本和预算依据 |
+| 1.2 启动时，由负责人确认 | D9 PostgreSQL 版本及 [C03](design-v1.md#c03) 依赖，D10 存储模型、事务、幂等和乱序语义，D12 统计库读写预算 | 按[负责人安排](#p1-01-delivery)，在 M04–M07 研发前登记决策、版本和预算依据，供 T03 验证 |
 | 1.3 相关模块开始前 | D11 自动提交限制、[发布确认窗口](design-v1.md#publication)、取消与回执不明的判定 | M11、T06，明确成功、失败、需按批次复核三类结果 |
 | 1.4 开始前 | D12 查询读取预算、超时回退和取证方式 | M12–M15、T07–T10 的适用场景 |
 | 1.5 开始前 | 真实 NDV 缺项、冻结窗口、原始证据保存位置 | [环境与对照](acceptance.md#environment)、M18 |
@@ -88,5 +88,7 @@
 | 2026-12-13 | 批准工程实施方案 | P1-00 中项目负责人明确采纳第十六节全部建议，见 [Q1–Q7](#approved) 及[后续时点](#open) | D7、D8 方案确定。P1-PREP 核对环境与基线，M01–M03 执行 T01、T02，步骤交付和 Git 操作按各自记录核验 |
 | 2026-12-13 | 限定远端目标 | 负责人明确只与 `origin` 指向的 `yangyf136/trino` 仓库交互 | 本地核对读取与推送目标，不访问其他远端。推送仍须审批 |
 | 2026-12-13 | P1-00-01 文档基线 | 负责人确认采用方案 C。A 只纳入阶段 1 五份文档，缺少四份直接引用的资料。B 补齐四份资料。C 再纳入 `AGENTS.md` 已有的管理规范入口，方便新工作树交接 | 共 10 个文件，范围见下文。根目录文件可能触发额外 CI 检查。此次确认限本地文档交付，推送、合入和 1.1 准入另行确认 |
+| 2026-12-15 | <a id="p1-01-delivery"></a>P1-01 步骤 1.1 正式交付 | 负责人在本次验收复核中明确确认 [1.1 正式交付](acceptance.md#p1-01-review)，指定在 1.2 启动时确认 D9、D10、D12 相关事项 | M01–M03 交付完成。三项[决策内容](#open)仍待确认，1.2 未启动。本次未变更代码或验收标准 |
+| 2026-12-19 | P1-01 步骤 1.1 本地合入 | 负责人明确批准跳过本次 CI，将 `feature/phase1-statistics-scope` 合入 `develop` 并保留功能分支 | [合入提交](acceptance.md#p1-01-merge) `d0d3d47affdd`。未推送，无 CI 通过记录。授权仅限本次合入，后续步骤按各自审批执行 |
 
 **P1-00-01 交付范围**　`docs/phase1/` 下的 `design-v1.md`、`implementation.md`、`progress.md`、`decisions.md`、`acceptance.md`，以及 `docs/hbo-design/design-v1.md`、`docs/hbo-design/requirements.md`、`docs/code-manage.md`、`docs/file-structure.md` 和 `AGENTS.md`。保留原工作区的 `docs/phase0/` 和 `docs/phase1-dev.md`，不纳入本次提交。

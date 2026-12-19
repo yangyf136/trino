@@ -576,7 +576,7 @@ flowchart TB
 
 ### A.1　拟新增的源文件、类型与数据库对象
 
-步骤 1.1 已落地的文件、符号与提交见[代码清单](../P1-01.md)。后续步骤列出规划路径和符号。`Target`、`K` 是正文的契约简称，分别对应 `ManagedStatisticsTarget`、`ScopeKey`。
+步骤 1.1 已合入本地 `develop`（`d0d3d47affdd`）。文件、符号与提交见[代码清单](../P1-01.md)，M03 交给 M04、M07 的键契约见[交接文档](../handover/phase1/P1-01.md)。后续步骤列出规划路径和符号。`Target`、`K` 是正文的契约简称，分别对应 `ManagedStatisticsTarget`、`ScopeKey`。
 
 | 编号 | 拟新增位置 | 类、函数或对象 | 责任与核对要点 | 模块 · 测试 |
 | --- | --- | --- | --- | --- |
@@ -594,12 +594,12 @@ flowchart TB
 
 ### A.2　拟修改的已有文件与方法
 
-链接指向基线中的原方法或新增方法的相邻插入点。标记“新增方法”的符号尚未出现在对应类里。
+C01、C02 已在 1.1 实现，链接指向实际方法。其余条目的链接指向基线中的原方法或计划插入点。
 
 | 编号 | 基线文件 | 具体位置与拟议增量 | 责任与核对要点 | 模块 · 测试 |
 | --- | --- | --- | --- | --- |
-| <a id="c01"></a>**C01** | [ConnectorMetadata.java](../../core/trino-spi/src/main/java/io/trino/spi/connector/ConnectorMetadata.java#L467) | 新增默认方法 `getManagedStatisticsTarget(ConnectorSession, ConnectorTableHandle)` | 返回 `Optional<ManagedStatisticsTarget>`，默认空。描述关系不读取统计库，不改变现有 `getTableStatistics` 的原生职责 | [M01](#m01) · [T01](#t01) |
-| <a id="c02"></a>**C02** | [TracingConnectorMetadata.java](../../core/trino-main/src/main/java/io/trino/tracing/TracingConnectorMetadata.java#L356)、[ClassLoaderSafeConnectorMetadata.java](../../lib/trino-plugin-toolkit/src/main/java/io/trino/plugin/base/classloader/ClassLoaderSafeConnectorMetadata.java#L378)、[LakehouseMetadata.java](../../plugin/trino-lakehouse/src/main/java/io/trino/plugin/lakehouse/LakehouseMetadata.java#L365) | 各新增 `getManagedStatisticsTarget` 实现 | 分别保留 tracing、正确的插件类加载器和 Lakehouse 句柄路由。Lakehouse 所属 connector 在本期默认返回空。不得为通过反射测试简单排除新方法 | [M01](#m01) · [T01](#t01) |
+| <a id="c01"></a>**C01** | [ConnectorMetadata.java](../../core/trino-spi/src/main/java/io/trino/spi/connector/ConnectorMetadata.java#L468) | 已新增默认方法 `getManagedStatisticsTarget(ConnectorSession, ConnectorTableHandle)` | 返回 `Optional<ManagedStatisticsTarget>`，默认空。描述关系不读取统计库，不改变现有 `getTableStatistics` 的原生职责 | [M01](#m01) · [T01](#t01) |
+| <a id="c02"></a>**C02** | [TracingConnectorMetadata.java](../../core/trino-main/src/main/java/io/trino/tracing/TracingConnectorMetadata.java#L357)、[ClassLoaderSafeConnectorMetadata.java](../../lib/trino-plugin-toolkit/src/main/java/io/trino/plugin/base/classloader/ClassLoaderSafeConnectorMetadata.java#L379)、[LakehouseMetadata.java](../../plugin/trino-lakehouse/src/main/java/io/trino/plugin/lakehouse/LakehouseMetadata.java#L366) | 已各新增 `getManagedStatisticsTarget` 实现 | 分别保留 tracing、正确的插件类加载器和 Lakehouse 句柄路由。Lakehouse 所属 connector 在本期默认返回空。不得为通过反射测试简单排除新方法 | [M01](#m01) · [T01](#t01) |
 | <a id="c03"></a>**C03** | [core/trino-main/pom.xml](../../core/trino-main/pom.xml#L511)、[plugin/trino-mysql/pom.xml](../../plugin/trino-mysql/pom.xml#L234) | 主模块增加 `org.postgresql:postgresql` 运行依赖，MySQL 集成测试按 T05/T10 增加 `testcontainers-postgresql` 测试依赖 | 沿用[根 POM 管理的驱动](../../pom.xml#L2153)。主模块已有 PostgreSQL 测试容器依赖。不得给 MySQL 生产插件增加统计库连接职责 | [M04](#m04) [M09](#m09) [M18](#m18) · [T03](#t03) [T05](#t05) [T10](#t10) |
 | <a id="c04"></a>**C04** | [JdbcModule.java](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcModule.java#L53)、[JdbcConnector.java](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcConnector.java#L59) | `JdbcModule.setup`、`JdbcConnector` 构造函数，新增 `getAnalyzeProperties` 覆写 | 声明 N07 可选绑定，注入后提供不可变属性列表。未绑定时保持空列表，回归其他 JDBC catalog | [M08](#m08) · [T04](#t04) |
 | <a id="c05"></a>**C05** | [MySqlClientModule.java](../../plugin/trino-mysql/src/main/java/io/trino/plugin/mysql/MySqlClientModule.java#L48) | `setup(Binder)` | 仅在 MySQL 绑定 N08 的提供者和元数据工厂。覆盖 [JdbcMetadataFactory 默认绑定](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcModule.java#L66)，继续复用 [create 的事务缓存](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/DefaultJdbcMetadataFactory.java#L46) | [M08](#m08) · [T04](#t04) |

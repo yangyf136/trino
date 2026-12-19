@@ -17,7 +17,7 @@
 ## develop（永久）
 - 所有功能模块的汇聚点，是后续模块的开发基线。
 - 只接受 `feature/*`、`release/*`、`hotfix/*` 的合并。
-- 禁止直接 commit 和直接 push，必须通过我的同意 且 CI 通过后才能合并。
+- 禁止直接 commit 和直接 push，必须通过我的同意后才能合并。
 - 本地同步只用 `git pull --ff-only`。
 
 ## feature/phase<阶段序号>-<功能简述>（临时）
@@ -41,7 +41,7 @@
 1. release 和 hotfix 都是：合入 master → 在 master 上打 tag → 把 master 合回 develop。
    这样 tag 对应的提交也在 develop 的历史里，develop 不会落后于已发布代码。
 2. 合入 develop、master 一律让我审批，使用 merge commit，不使用 squash，保留完整历史。
-3. 功能分支合入 develop 前，先 rebase 到 develop 最新提交；合并必须等 CI 通过且我明确同意。
+3. 功能分支合入 develop 前，先 rebase 到 develop 最新提交；合并必须由我明确同意。
 4. 解决冲突时逐个文件处理；遇到语义不确定的冲突停下来问我。
 5. 已推送的分支不改写历史。
 

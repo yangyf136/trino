@@ -2,7 +2,7 @@
 
 [技术设计](design-v1.md) · [工程实施](implementation.md) · [研发进度](progress.md) · [技术决策](decisions.md) · **测试验收**
 
-**当前结论**　阶段 0 的 S01–S09 有归档记录。1.1 本地验证通过，待审查和研发 CI，阶段 1 总体验收未执行。本页先列验收标准，再给出复现方法，实际执行情况见[证据索引](#results)。
+**当前结论**　负责人已确认步骤 1.1 正式交付。M01–M03 已通过 [P1-00 技术验收](#p1-01-review)并[合入本地 `develop`](#p1-01-merge)。步骤 1.2 未启动，阶段 1 终验未执行。阶段 0 的 S01–S09 归档与各步实测结果见[证据索引](#results)。
 
 **通过的关键证据**　从业务 `queryId` 能追到扫描节点实际使用的列去重值数（NDV）、统计来源和采集版本，并能与该身份的原生查询结果逐行核对。只有发布成功、`SHOW STATS` 有数或执行更快，均不足以判定通过。允许优化器保留原计划。
 
@@ -185,7 +185,7 @@ WHERE i_manager_id = 1;
 | 0.1 原生对照 | `aac4ddd3ecab`（归档） | 报告记录 S01–S09 通过，本次未重跑 | `docs/phase0/runs/20261209T144506Z/report.md`，按[基线命令](#baseline)读取 |
 | P1-PREP 文档基线 | `ba9150705165` → `de89d841e17c` → `b7e30ef33426` | 本地已集成，负责人批准该次文档合入的 CI 例外 | [交接及 Git 复核](progress.md#handoff)，下方 P1-00-01 记录仅覆盖文档 |
 | P1-PREP 原生基线 | `b7e30ef33426` | 474 通过、5 跳过、0 失败、0 错误 | [20261213T092856Z](#prep-t0)，不计作 1.1 功能验收 |
-| 1.1 M01–M03 | `9ed3a8c66a7c` → `e02c9f2d11a8` | 本地 T2 通过，待审查 | [20261213T094959Z](#p1-01-tests) · [逐文件改动](../P1-01.md) |
+| 1.1 M01–M03 | `9ed3a8c66a7c` → `e02c9f2d11a8`（实测）→ `d0d3d47affdd`（合入） | [P1-00 技术验收通过](#p1-01-review)，[负责人已确认正式交付](decisions.md#p1-01-delivery) | [本地 T2](#p1-01-tests) · [逐文件改动](../P1-01.md) · [合入核验](#p1-01-merge) |
 | 1.2 M04–M07 | — | 未验证 | — |
 | 1.3 M08–M11 | — | 未验证 | — |
 | 1.4 M12–M15 | — | 未验证 | — |
@@ -272,6 +272,37 @@ T=TestAnalyzer,TestTableScanStatsRule,TestQueryStateMachine,TestTracingMetadata,
 ./mvnw -o -pl "$M" -Dtest="$T" test -B -ntp -fae
 ./mvnw -o -pl "core/trino-spi,$M" -Dtest="$T,TestColumnMetadata,TestConnectorViewDefinition,TestManagedStatisticsScope,TestManagedStatisticsConfig,TestMySqlManagedStatisticsMetadata" airstyle:check test -fae -B -ntp
 ```
+
+<a id="p1-01-merge"></a>
+
+### 4.3　P1-01 步骤 1.1 本地合入 · 2026-12-19
+
+负责人[批准本次跳过 CI](decisions.md#history)。本地 `develop` 的合入提交为 `d0d3d47affdd`，第一父提交是 `9ed3a8c66a7c`，第二父提交是保留的功能分支交付点 `97573d417558`。本次未推送。
+
+- **代码核对**　`git diff --exit-code d0d3d47affdd^2 d0d3d47affdd --` 返回 0。`git diff --name-only e02c9f2d11a8 d0d3d47affdd` 只列出 5 份文档，T2 对应的源码和构建配置未变。
+- **证据范围**　沿用第 4.2 节本地结果，509 例中 504 通过、5 个既有跳过、0 失败、0 错误。本次按授权跳过 CI，无 CI 通过记录。
+
+<a id="p1-01-review"></a>
+
+### 4.4　P1-00 对步骤 1.1 的独立技术验收
+
+**M01–M03 技术验收通过。** P1-00 按[分步标准](#gates)复核了 [P1-01 交接记录](../handover/phase1/P1-01.md)和[代码映射](design-v1.md#mapping)。本次以 `9ed3a8c66a7c` 为基线，验收本地 `develop` 合入提交 `d0d3d47affdd`。
+
+| 模块 | 复核依据与结果 |
+| --- | --- |
+| [M01 统计对象与范围](design-v1.md#m01) | [T01](design-v1.md#t01) 6 例通过。已验证原表列序和投影绑定，缓存错列、JDBC 遗漏列两项反例修复后均通过。 |
+| [M02 管理员权限映射](design-v1.md#m02) | [受控身份联调](#p1-01-tests)中，W、R 均能读取 2 行，R 写入被拒。X 只能读取 1 行，即使清单声明同范围也被拒用。列掩码、代理未知和映射过期均拒用。 |
+| [M03 复用资格与缓存键](design-v1.md#m03) | M02、M03 共用的 [T02](design-v1.md#t02) 16 例通过。W、R 同键，跨集群、跨租户隔离。同名重建并更新 `dataEpoch` 后新旧键不同。内存中的完整字节匹配与 Java 缓存判定一致。 |
+
+**提交与证据复核**　交付点 `97573d417558` 和合入点均为本地 `develop` 的祖先，两者文件树一致。5 次代码提交和 2 次文档提交共涉及 16 个文件，11 个 Java 文件均与[代码清单](../P1-01.md)对应。实测提交至合入点仅变更 5 份文档。
+
+本次复核[运行号 `20261213T094959Z`](#p1-01-tests) 的原始证据，未重跑 Maven。按 `SHA256SUMS` 核验 15 份文件，按 `T2-summary.json` 核验 18 份 Surefire XML，摘要和计数均一致。T2 共 509 例，504 通过、5 跳过、0 失败、0 错误。T0 的 13 个测试类逐类计数及[既有跳过项](#prep-t0)不变，新增 22 例与补跑的 8 例 SPI 测试均通过。
+
+**后续验证**　[T03](design-v1.md#t03) 用真实 PostgreSQL 验证 M04 写入和 M07 回读均使用 `ScopeKey.encoded()` 的完整字节，并与缓存判定对照。[M08](design-v1.md#m08) 装配后复验 MySQL 实际调用链，按 [I03](progress.md#issues) 留存关闭时独立统计库零访问证据。同名同结构重建仍须按 [D3](decisions.md#decisions) 撤销旧映射并更新数据代次。
+
+**正式交付**　[负责人已确认 1.1 正式交付](decisions.md#p1-01-delivery)。本地合入、跳过 CI 和保留功能分支的授权见[合入记录](#p1-01-merge)。按[现行代码管理规范](../code-manage.md#合并顺序)，CI 不阻塞准入。
+
+**下一步**　1.2 未启动。启动时由负责人确认 [D9、D10 和 D12 的相关事项](decisions.md#open)，P1-00 核对决策与[交接记录](progress.md#handoff)后再安排 M04–M07 研发。
 
 <a id="final"></a>
 
