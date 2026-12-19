@@ -462,6 +462,15 @@ public interface ConnectorMetadata
     }
 
     /**
+     * Describe a full-table relation eligible for managed statistics without reading statistics.
+     * Returning empty leaves the connector on its native statistics path.
+     */
+    default Optional<ManagedStatisticsTarget> getManagedStatisticsTarget(ConnectorSession session, ConnectorTableHandle tableHandle)
+    {
+        return Optional.empty();
+    }
+
+    /**
      * Get statistics for table.
      */
     default TableStatistics getTableStatistics(ConnectorSession session, ConnectorTableHandle tableHandle)

@@ -51,6 +51,7 @@ import io.trino.spi.connector.JoinApplicationResult;
 import io.trino.spi.connector.JoinStatistics;
 import io.trino.spi.connector.JoinType;
 import io.trino.spi.connector.LimitApplicationResult;
+import io.trino.spi.connector.ManagedStatisticsTarget;
 import io.trino.spi.connector.MaterializedViewFreshness;
 import io.trino.spi.connector.ProjectionApplicationResult;
 import io.trino.spi.connector.RelationColumnsMetadata;
@@ -349,6 +350,15 @@ public class TracingConnectorMetadata
         Span span = startSpan("streamRelationComments", schemaName);
         try (var _ = scopedSpan(span)) {
             return delegate.streamRelationComments(session, schemaName, relationFilter);
+        }
+    }
+
+    @Override
+    public Optional<ManagedStatisticsTarget> getManagedStatisticsTarget(ConnectorSession session, ConnectorTableHandle tableHandle)
+    {
+        Span span = startSpan("getManagedStatisticsTarget", tableHandle);
+        try (var _ = scopedSpan(span)) {
+            return delegate.getManagedStatisticsTarget(session, tableHandle);
         }
     }
 

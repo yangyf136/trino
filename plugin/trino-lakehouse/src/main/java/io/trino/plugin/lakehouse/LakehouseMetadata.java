@@ -74,6 +74,7 @@ import io.trino.spi.connector.ConnectorWritableTableHandle;
 import io.trino.spi.connector.Constraint;
 import io.trino.spi.connector.ConstraintApplicationResult;
 import io.trino.spi.connector.LimitApplicationResult;
+import io.trino.spi.connector.ManagedStatisticsTarget;
 import io.trino.spi.connector.MaterializedViewFreshness;
 import io.trino.spi.connector.ProjectionApplicationResult;
 import io.trino.spi.connector.RelationColumnsMetadata;
@@ -359,6 +360,12 @@ public class LakehouseMetadata
                 icebergMetadata.streamRelationComments(session, schemaName, relationFilter),
                 deltaMetadata.streamRelationComments(session, schemaName, relationFilter),
                 hudiMetadata.streamRelationComments(session, schemaName, relationFilter));
+    }
+
+    @Override
+    public Optional<ManagedStatisticsTarget> getManagedStatisticsTarget(ConnectorSession session, ConnectorTableHandle tableHandle)
+    {
+        return forHandle(tableHandle).getManagedStatisticsTarget(session, tableHandle);
     }
 
     @Override

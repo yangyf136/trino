@@ -163,3 +163,117 @@ P1-05 · 1.5 单列 NDV 与业务验证 · M16–M18
 文档与交付    <五份文档更新情况、验收结论、负责人确认、CI、合入提交>
 下一步        <可继续的模块、首个验证动作、需审批的操作>
 ```
+
+<a id="p1-01-handoff"></a>
+
+## 5　阶段1研发交接记录 · P1-01 步骤 1.1
+
+**提交 P1-00 验收。** M01–M03 已完成本地研发和验证。最终回归 509 例，504 通过、5 个既有跳过、0 失败、0 错误。负责人已批准启动，交付确认、研发 CI 和合入尚未完成。
+
+### 1. 基本信息
+
+- 聊天编号为 P1-01，接收方为 P1-00。
+- 研发步骤为 1.1「统计对象与权限隔离」，前置成果为 [0.1 原生对照](acceptance.md#baseline)。
+- 模块范围为 M01 统计对象与范围、M02 管理员权限映射、M03 复用资格与缓存键。M01、M02 分别依赖 0.1，M03 在两者验证通过后实施。
+- 当前状态为[待验收](progress.md#handoff)。
+- 交接日期为 2026-12-15。功能测试于 2026-12-13 完成，本次复核归档并补交接文档。
+
+### 2. Git 状态
+
+| 项目 | 交接快照 |
+| --- | --- |
+| 仓库路径 | `/Users/yangyf/Documents/Codex/trino` |
+| 实际分支 | `feature/phase1-statistics-scope` |
+| 起点提交 | `9ed3a8c66a7c`，本地 `develop` 的准入复核合入点 |
+| 当前 HEAD（写入本记录前） | `73de882a84a6`，相对 T2 实测提交 `e02c9f2d11a8` 仅更新 4 份文档 |
+| merge-base | `git merge-base develop HEAD` 返回 `9ed3a8c66a7c60127a312e178aa68d64f5e679d0` |
+| 未提交的工作区变更 | 写入前 `git status --porcelain` 输出为空。本次只补充 `docs/phase1/implementation.md` |
+| 远端核验 | `git fetch origin` 成功，远端跟踪分支仅见 `origin/master`，未见远端 `develop` 或本功能分支 |
+
+**本次实际提交清单**　按时间正序列出交接前的 6 次提交。相对起点共改动 11 个 Java 文件和 4 份文档。P1-00 可在功能分支执行 `git log --reverse --oneline 9ed3a8c66a7c..HEAD`，同时核对本记录的独立文档提交。
+
+| 提交 | Git 标题 |
+| --- | --- |
+| `fc583768f890` | Describe full-table managed statistics targets for MySQL |
+| `bf409638d9af` | Resolve managed statistics scope against effective access rules |
+| `3a93ba63d419` | Use one permission-scoped key for managed statistics reuse |
+| `8e486712701f` | Exercise statistics scopes with real Trino access rules and MySQL |
+| `e02c9f2d11a8` | Verify the complete remote schema before binding MySQL columns |
+| `73de882a84a6` | Document statistics scope changes and step 1.1 verification |
+
+### 3. 实际完成内容
+
+| 模块 | 实现内容 | 代码映射 | 实际提交 | 状态 |
+| --- | --- | --- | --- | --- |
+| [M01](design-v1.md#m01) | 增加 `ManagedStatisticsTarget`、`ColumnBinding`、默认空方法及三处转发。`MySqlMetadata` 核验远端普通表、原表列序和直接投影，拒绝无法证明整表等价的关系 | N01、N02、C01、C02、R01、[T01](design-v1.md#t01) | `fc583768f890`、`8e486712701f`、`e02c9f2d11a8` | 已实现，待验收 |
+| [M02](design-v1.md#m02) | `ManagedStatisticsConfig` 默认关闭。`ManagedStatisticsScope.load` 整体校验版本化清单，`resolve` 核对真实授权、代理、对象、有效期和维护资格 | N03、N04、[T02](design-v1.md#t02) | `bf409638d9af`、`8e486712701f` | 已实现，待验收 |
+| [M03](design-v1.md#m03) | `keyFor` 复核目标、映射实例和时点，返回 `ScopeKey` 或拒用原因。字节匹配与 Java 缓存使用同一编码，原生统计缓存保持原样 | N03、R02、[T02](design-v1.md#t02) | `3a93ba63d419`、`8e486712701f` | 已实现，待验收 |
+
+逐文件改动见 [P1-01 代码清单](../P1-01.md)。R01、R02 为复用点。N02、N04 仅交付 1.1 所需部分，未提前实现 PostgreSQL 存储、托管 `ANALYZE`、规划器统计合并或 NDV 采集。
+
+### 4. 测试与验收
+
+运行号为 `20261213T094959Z`。表中证据均位于本地 `target/p1-01/20261213T094959Z/`，跨工作树复核可用[验收记录与复现命令](acceptance.md#p1-01-tests)。本次核对 `SHA256SUMS` 中的 15 份文件及 `T2-summary.json` 中的 18 份 Surefire XML，摘要全部一致。
+
+在仓库根目录使用以下 Bash 变量。表中命令省略公共参数 `-B -ntp` 和日志重定向。T0 对应起点，T2 对应最终代码。中间轮次按当时的实现和用例数记录，执行数含跳过，重叠用例不累加。
+
+```bash
+M=core/trino-main,lib/trino-plugin-toolkit,plugin/trino-base-jdbc,plugin/trino-mysql,plugin/trino-lakehouse,testing/trino-tests
+T=TestAnalyzer,TestTableScanStatsRule,TestQueryStateMachine,TestTracingMetadata,TestTracingConnectorMetadata,TestClassLoaderSafeWrappers,TestJdbcPlugin,TestJdbcTableHandle,TestCachingJdbcClient,TestMySqlPlugin,TestMySqlTableStatisticsMySql8Histograms,TestLakehouseMetadata,TestGetTableStatisticsOperations
+S=TestColumnMetadata,TestConnectorViewDefinition
+A=TestMySqlManagedStatisticsMetadata
+B=TestManagedStatisticsScope,TestManagedStatisticsConfig
+```
+
+| 测试编号 | 命令 | 退出码 | 执行数 | 失败 | 跳过 | 证据 |
+| --- | --- | --- | --- | --- | --- | --- |
+| T0 改前基线 | `./mvnw -o -pl "$M" -Dtest="$T" test -fae` | 0 | 479 | 0 | 5 | `T0.log` |
+| D7 SPI | `./mvnw -o -pl core/trino-spi -Dtest="$S" airstyle:format package` | 0 | 8 | 0 | 0 | `SPI.log` |
+| T01 与包装器、JDBC 回归 | `./mvnw -o -pl "${M%,testing/trino-tests}" -Dtest="TestTracingConnectorMetadata,TestClassLoaderSafeWrappers,TestJdbcTableHandle,TestCachingJdbcClient,$A,TestMySqlPlugin,TestLakehouseMetadata" airstyle:format test -fae` | 0 | 33 | 0 | 0 | `M01.log` |
+| T02 权限 | `./mvnw -o -pl core/trino-main -Dtest="$B" airstyle:format test` | 0 | 6 | 0 | 0 | `M02.log` |
+| T02 权限与键 | `./mvnw -o -pl core/trino-main -Dtest="$B" airstyle:format package` | 0 | 16 | 0 | 0 | `M03.log` |
+| IT-01 受控身份联调 | `./mvnw -o -pl plugin/trino-mysql -Dtest="$A" airstyle:format test` | 0 | 4 | 0 | 0 | `IT-01.log` |
+| T01 补测复现（两轮） | `./mvnw -o -pl plugin/trino-mysql -Dtest="$A#testOriginalSchema+testUnsupportedColumn" airstyle:format test` | 各 1 | 各 2 | 各 2 | 0 | `T01-schema-red.log`、`T01-schema-red2.log` |
+| T01 修复后复验 | `./mvnw -o -pl plugin/trino-mysql -Dtest="$A" airstyle:format test` | 0 | 6 | 0 | 0 | `T01-schema.log` |
+| T2 最终回归 | `./mvnw -o -pl "core/trino-spi,$M" -Dtest="$T,$S,$B,$A" airstyle:check test -fae` | 0 | 509 | 0 | 5 | `T2.log`、`T2-summary.json` |
+
+- **新增测试**　T01 的 6 例和 T02 的 16 例全部通过。另补跑 SPI 原有测试 8 例。覆盖同范围共享、跨租户和跨集群隔离、代理未知、映射过期、对象重建、裁列和缓存键一致性。
+- **集成测试**　临时 MySQL 8.0.41 与 Trino 文件访问控制联调。W 写入 2 行，W、R 均读到 2 行，R 写入被拒。X 受行过滤只能读 1 行，即使清单给出相同范围也返回 `ROW_FILTER`。另测掩码、部分列授权以及 W→R→X→R 的字节与缓存匹配。撤销映射并同名重建后，`load-2` 与 `load-1` 键不同。
+- **回归及失败差异**　T0 的 13 类逐类计数与 T2 一致，5 个[既有跳过项](acceptance.md#prep-t0)不变，无既有或新增未解决失败。`T01-red.log`、`T02-red.log`、`M03-red.log` 均因待实现符号缺失而编译退出 1，未执行用例。补测首轮发现缓存错列，且 POINT 实际支持映射。第二轮改用 BIT(10) 确认遗漏列误判，修复后复验通过。
+- **关闭验证**　配置默认关闭，解析返回 `DISABLED`，未接入的 connector 返回空。原生 JDBC 缓存、MySQL 统计、规划及包装器回归通过。当前仅用内存对照字节键，独立统计库尚未接入，未取得库端零访问计量。M08 装配后还需复验生产调用链。
+
+### 5. 技术决策及设计偏差
+
+- **已确认决策**　沿用 [D1–D6](decisions.md#decisions)。[Q6/D7、Q7/D8](decisions.md#approved) 分别限定 SPI 增量和 W、R、X 的权限核验。管理员清单不能授予实际权限。
+- **实际变更及原因**　原生列缓存按逻辑名索引，JDBC 还可能忽略不支持的列。M01 保留原生事务客户端，另用源端 `MySqlClient` 和 `information_schema` 核对远端列名与顺序。未扩大 SPI 审批范围。1.1 通过测试显式传入原生句柄与独立核实的源身份，未安装 M08 工厂。
+- **待确认事项**　请求 P1-00 审查 1.1 并提交负责人确认。1.2 启动前按[决策时点](decisions.md#open)落实 D9 PostgreSQL 版本与依赖、D10 存储及事务语义、D12 统计库读写预算。
+- **影响模块**　M04、M07 应直接使用 `ScopeKey.encoded()`。M08 须保证两类客户端使用同一 catalog 和已核实的源身份。M09、M12 应按实际操作和身份重新核验范围。
+
+### 6. 遗留问题
+
+严重程度为 P1-01 按交付影响给出的评估。编号沿用[遗留事项](progress.md#issues)，D3 为已确认的适用限制。
+
+| 编号 | 严重程度 | 影响范围 | 处理建议 | 恢复条件 |
+| --- | --- | --- | --- | --- |
+| I01 | 高，阻塞合入 | 1.1 合入及 1.2 准入 | 按[分支规则](#git)核对远端、另报推送与合入审批，文档 CI 例外不沿用 | 研发 CI 通过，负责人确认交付并批准合入，`develop` 包含登记的合入提交 |
+| I03 | 中，限制后续实验 | M08 装配、真实发布与读取验证 | 复用临时环境反例，在正式实验环境重新登记身份、授权、代理、有效期及代次 | 完成真实调用链复验，保留独立库读写和关闭时零访问证据 |
+| D3 | 高，失去冻结保证时停用 | M01–M03 及后续复用 | 同名同结构重建无法自动识别。变更前撤销旧映射，停止受影响的在途复用 | 核验数据与 DDL，签发新 `dataEpoch`，替换映射实例并验证旧键失效 |
+
+### 7. 文档更新
+
+| 文档 | 1.1 更新情况 |
+| --- | --- |
+| [design-v1.md](design-v1.md#mapping) | 已登记实际类、方法、测试与后续装配边界 |
+| [implementation.md](#p1-01-handoff) | 本次补入八节交接记录，保留原标准交接模板 |
+| [progress.md](progress.md#deps) | 已登记实际分支、模块提交、待验收状态及 I01、I03 |
+| [decisions.md](decisions.md#approved) | 沿用已批准决策，本步未修改，未将待确认事项记为已批准 |
+| [acceptance.md](acceptance.md#p1-01-tests) | 已登记基线、失败轮次、修复复验、授权对照、最终回归与复现命令 |
+
+### 8. 交付结论
+
+- **模块完成情况**　M01、M02、M03 本地研发和测试完成，均待 P1-00 验收。
+- **步骤验收结论**　P1-01 自验通过。请 P1-00 对照[分步标准](acceptance.md#gates)复核差异、测试结果和证据边界，正式验收结论待登记。
+- **负责人确认情况**　已批准启动 1.1，尚未确认交付或批准合入。
+- **Git 集成情况**　交付保留在本地功能分支，未推送、未合入。未取得研发 CI 结果。
+- **下一步准入条件**　1.1 验收通过、负责人确认、研发 CI 通过、获批合入并登记合入提交，且 D9、D10、D12 对应事项确认后，P1-02 方可启动 1.2。
+- **下一聊天首个验证动作**　P1-00 先执行 `git diff --stat 9ed3a8c66a7c...feature/phase1-statistics-scope` 对照代码清单，再按第 4 节核对 T2。P1-02 接手时先从[步骤交接表](progress.md#handoff)取得 1.1 合入提交，用 `git merge-base --is-ancestor <合入提交> develop` 验证退出码为 0。当前尚无合入提交。
