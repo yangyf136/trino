@@ -47,10 +47,10 @@
 | 1.3 | <a id="p-m09"></a>[M09 维护身份授权](design-v1.md#m09) | [M03](#p-m03)、[M08](#p-m08) | 保留原授权，再验证可见范围 | [C03](design-v1.md#c03) [C06](design-v1.md#c06) [R04](design-v1.md#r04) | [T05](design-v1.md#t05) | 未登记 | — |
 | 1.3 | <a id="p-m10"></a>[M10 MySQL 行数采集](design-v1.md#m10) | [M01](#p-m01)、[M08](#p-m08) | 声明整表行数并复用聚合 | [N02](design-v1.md#n02) [N08](design-v1.md#n08) [R05](design-v1.md#r05) | [T04](design-v1.md#t04) [T05](design-v1.md#t05) | 未登记 | — |
 | 1.3 | <a id="p-m11"></a>[M11 采集生命周期与发布](design-v1.md#m11) | [M06](#p-m06)、[M09](#p-m09)、[M10](#p-m10) | 真实回调到独立库，保持失败语义 | [N04](design-v1.md#n04) [N09](design-v1.md#n09) [N10](design-v1.md#n10) [C06](design-v1.md#c06) [C07](design-v1.md#c07) [C08](design-v1.md#c08) [C09](design-v1.md#c09) [R06](design-v1.md#r06) | [T05](design-v1.md#t05) [T06](design-v1.md#t06) | 未登记 | — |
-| 1.4 | <a id="p-m12"></a>[M12 查询内预取与固定](design-v1.md#m12) | [M03](#p-m03)、[M07](#p-m07) | 固定命中、缺失或超时状态 | [N04](design-v1.md#n04) [N09](design-v1.md#n09) [C06](design-v1.md#c06) [C07](design-v1.md#c07) [C09](design-v1.md#c09) [C10](design-v1.md#c10) | [T07](design-v1.md#t07) | 未登记 | — |
+| 1.4 | <a id="p-m12"></a>[M12 查询内预取与固定](design-v1.md#m12) | [M03](#p-m03)、[M07](#p-m07) | 共享截止时刻，批读去重，固定每键结果并回收资源 | [N04](design-v1.md#n04) [N09](design-v1.md#n09) [C06](design-v1.md#c06) [C07](design-v1.md#c07) [C09](design-v1.md#c09) [C10](design-v1.md#c10) | [T07](design-v1.md#t07) [T10](design-v1.md#t10) | 未登记 | — |
 | 1.4 | <a id="p-m13"></a>[M13 关系适用性](design-v1.md#m13) | [M01](#p-m01) | 先用原生预计算，拒绝不等价关系 | [N02](design-v1.md#n02) [C11](design-v1.md#c11) [R07](design-v1.md#r07) | [T01](design-v1.md#t01) [T08](design-v1.md#t08) | 未登记 | — |
 | 1.4 | <a id="p-m14"></a>[M14 方案 1 行数选源](design-v1.md#m14) | [M12](#p-m12)、[M13](#p-m13) | 已知含零保留，未知可补 | [N11](design-v1.md#n11) [C06](design-v1.md#c06) [R08](design-v1.md#r08) | [T09](design-v1.md#t09) | 未登记 | — |
-| 1.4 | <a id="p-m15"></a>[M15 展示与规划取证](design-v1.md#m15) | [M14](#p-m14) | 将版本、字段来源和扫描估计关联 | [N09](design-v1.md#n09) [C07](design-v1.md#c07) [C11](design-v1.md#c11) [R09](design-v1.md#r09) | [T08](design-v1.md#t08) [T10](design-v1.md#t10) | 未登记 | — |
+| 1.4 | <a id="p-m15"></a>[M15 展示与规划取证](design-v1.md#m15) | [M14](#p-m14) | 关联读取等待、版本、字段来源和扫描估计 | [N09](design-v1.md#n09) [C07](design-v1.md#c07) [C11](design-v1.md#c11) [R09](design-v1.md#r09) | [T08](design-v1.md#t08) [T10](design-v1.md#t10) | 未登记 | — |
 | 1.5 | <a id="p-m16"></a>[M16 单列 NDV 采集发布](design-v1.md#m16) | [M10](#p-m10)、[M11](#p-m11) | 行数和指定列 NDV 同版发布 | [N02](design-v1.md#n02) [N05](design-v1.md#n05) [N06](design-v1.md#n06) [N08](design-v1.md#n08) [N10](design-v1.md#n10) [R05](design-v1.md#r05) | [T03](design-v1.md#t03) [T04](design-v1.md#t04) [T06](design-v1.md#t06) | 未登记 | — |
 | 1.5 | <a id="p-m17"></a>[M17 NDV 补缺与相容性](design-v1.md#m17) | [M14](#p-m14)、[M16](#p-m16) | 逐字段选择，按关联组回退 | [N11](design-v1.md#n11) [R08](design-v1.md#r08) | [T09](design-v1.md#t09) | 未登记 | — |
 | 1.5 | <a id="p-m18"></a>[M18 跨查询端到端验收](design-v1.md#m18) | [M11](#p-m11)、[M15](#p-m15)、[M17](#p-m17) | 证明下一条独立业务查询采用统计 | [C03](design-v1.md#c03) [R09](design-v1.md#r09) [R10](design-v1.md#r10) | [T10](design-v1.md#t10) | 未登记 | — |
@@ -73,7 +73,7 @@
 | 1.1 · P1-01 | 已集成 | `feature/phase1-statistics-scope` · `9ed3a8c66a7c` | [5 次代码、2 次文档提交](implementation.md#p1-01-handoff)，截至 `97573d417558` | [P1-00 技术验收通过](acceptance.md#p1-01-review)。[本地 T2](acceptance.md#p1-01-tests) 504 通过、5 既有跳过，CI 按授权跳过 | [已确认正式交付](decisions.md#p1-01-delivery)，已批准本地合入并保留功能分支 | `d0d3d47affdd` | T03 验证真实回读，M08 补测装配，I03 留存关闭时零访问证据 |
 | 1.2 · P1-02 | 未启动 | — | — | — | — | — | 可按[交接文档](../handover/phase1/P1-01.md)复核基线和 M03 键契约。启动时由负责人确认 [D9、D10 和 D12 的相关事项](decisions.md#open) |
 | 1.3 · P1-03 | 未启动 | — | — | — | — | — | 核对 1.2 合入及 D11 |
-| 1.4 · P1-04 | 未启动 | — | — | — | — | — | 核对 1.3 合入及 D12 |
+| 1.4 · P1-04 | 未启动 | — | — | — | — | — | 核对 1.3 合入及 [D12](decisions.md#d12-planning)，按[验收手册 3.5](acceptance.md#planning-reads)实测，参数待定 |
 | 1.5 · P1-05 | 未启动 | — | — | — | — | — | 核对 1.4 合入及真实缺项 |
 | 终验 · P1-06 | 未启动 | — | — | — | — | — | 五步集成后核对 [A01–A15](acceptance.md#final) |
 
