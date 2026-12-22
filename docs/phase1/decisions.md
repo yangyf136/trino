@@ -2,7 +2,7 @@
 
 [技术设计](design-v1.md) · [工程实施](implementation.md) · [研发进度](progress.md) · **技术决策** · [测试验收](acceptance.md)
 
-**已知边界**　[总体设计](../hbo-design/design-v1.md#L116)和[需求](../hbo-design/requirements.md#L39)限定了阶段范围与统计选源规则。[工程安排](implementation.md#steps)按总体设计的五步顺序组织工作。
+**已知边界**　[总体设计](../hbo-design/design-v1.md#phase-1)和[需求](../hbo-design/requirements.md#L39)限定了阶段范围与统计选源规则。[工程安排](implementation.md#steps)按总体设计的五步顺序组织工作。
 
 <a id="decisions"></a>
 
@@ -47,7 +47,7 @@
 | --- | --- | --- |
 | 1.2 启动时，由负责人确认 | D9 PostgreSQL 版本及 [C03](design-v1.md#c03) 依赖，D10 存储模型、事务、幂等和乱序语义，D12 统计库读写预算 | 按[负责人安排](#p1-01-delivery)，在 M04–M07 研发前登记决策、版本和预算依据，供 T03 验证 |
 | 1.3 相关模块开始前 | D11 自动提交限制、[发布确认窗口](design-v1.md#publication)、取消与回执不明的判定 | M11、T06，明确成功、失败、需按批次复核三类结果 |
-| 1.4 开始前 | D12 查询读取预算、超时回退和取证方式 | M12–M15、T07–T10 的适用场景 |
+| 1.4 开始前 | [D12 查询读取保护](#d12-planning)原则已确认。核对 1.3 真实发布、取证方案和实验条件，参数待实测 | M12–M15、T07–T10 适用场景及[读取保护验收](acceptance.md#planning-reads) |
 | 1.5 开始前 | 真实 NDV 缺项、冻结窗口、原始证据保存位置 | [环境与对照](acceptance.md#environment)、M18 |
 | 阶段发布前 | 是否进入 release 流程、负责人指定的版本号与发布范围 | 独立验收结论与发布审批 |
 
@@ -92,3 +92,11 @@
 | 2026-12-19 | P1-01 步骤 1.1 本地合入 | 负责人明确批准跳过本次 CI，将 `feature/phase1-statistics-scope` 合入 `develop` 并保留功能分支 | [合入提交](acceptance.md#p1-01-merge) `d0d3d47affdd`。未推送，无 CI 通过记录。授权仅限本次合入，后续步骤按各自审批执行 |
 
 **P1-00-01 交付范围**　`docs/phase1/` 下的 `design-v1.md`、`implementation.md`、`progress.md`、`decisions.md`、`acceptance.md`，以及 `docs/hbo-design/design-v1.md`、`docs/hbo-design/requirements.md`、`docs/code-manage.md`、`docs/file-structure.md` 和 `AGENTS.md`。保留原工作区的 `docs/phase0/` 和 `docs/phase1-dev.md`，不纳入本次提交。
+
+<a id="d12-planning"></a>
+
+### D12　规划读取保护（2026-12-22）
+
+负责人采纳方案 A，同步更新[需求](../hbo-design/requirements.md#planning-reads)、[总体设计](../hbo-design/design-v1.md#planning-reads)、研发任务和验收标准。若只在总体设计说明，步骤 1.4 与 4.1 可能各自等待一轮超时。两者应传递同一截止时刻，按已授权的键批量预取，超时逐项回退，连续故障时限制后续访问。
+
+[步骤 1.2](../hbo-design/design-v1.md#step-1-2) 的存储读写保护值只用于独立验证。1.4 比较连接管理方案，测量读库与规划开销。4.1 接入熔断保护并核实两个读取方共享余量，7.1 验证熔断与恢复，7.3 根据实测冻结参数后交给 7.4 复验。本次未选定连接池实现、依赖或具体数值，未改变步骤准入和验收状态。

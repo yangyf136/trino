@@ -17,9 +17,9 @@
 
 ## 1　技术边界
 
-[总体设计第 8 节](../hbo-design/design-v1.md#L116)规定 `0.1 → 1.1 → 1.2 → 1.3 → 1.4 → 1.5` 的交付顺序。[需求中的采集与选源规则](../hbo-design/requirements.md#L39)和[权限与发布边界](../hbo-design/design-v1.md#L29)适用于每一步。
+[总体设计第 8 节](../hbo-design/design-v1.md#phase-1)规定 `0.1 → 1.1 → 1.2 → 1.3 → 1.4 → 1.5` 的交付顺序。[需求中的采集与选源规则](../hbo-design/requirements.md#L39)和[权限与发布边界](../hbo-design/design-v1.md#L29)适用于每一步。
 
-业务语句限 `retry_policy=TASK` 的 `SELECT`，沿用 B 组关闭原生 AQP 总开关和两项动作。维护人单独执行 `ANALYZE`。独立 PostgreSQL 只承担统计存储。其他业务源、空值比例采集、值域、文本大小、方案 4、HBO、评分、AQP 改造及收益矩阵按[后续排期](../hbo-design/design-v1.md#L128)推进。本阶段要保护下推关系，不要求推导任意下推结果的统计。
+业务语句限 `retry_policy=TASK` 的 `SELECT`，沿用 B 组关闭原生 AQP 总开关和两项动作。维护人单独执行 `ANALYZE`。独立 PostgreSQL 只承担统计存储。其他业务源、空值比例采集、值域、文本大小、方案 4、HBO、评分、AQP 改造及收益矩阵按[后续排期](../hbo-design/design-v1.md#phase-2)推进。本阶段要保护下推关系，不要求推导任意下推结果的统计。
 
 一条查询必须能关联到扫描节点实际使用的统计字段、来源和发布版本。各步骤的[验收标准](acceptance.md#gates)与[原生对照](acceptance.md#baseline)由测试验收文档维护。
 
@@ -391,24 +391,32 @@ flowchart TB
 
 #### M12　查询内预取与固定
 
-[前置依赖与状态](progress.md#p-m12)　 · 　**源码**　[N04](#n04) [N09](#n09) [C06](#c06) [C07](#c07) [C09](#c09) [C10](#c10)　 · 　**测试**　[T07](#t07)
+[前置依赖与状态](progress.md#p-m12)　 · 　**源码**　[N04](#n04) [N09](#n09) [C06](#c06) [C07](#c07) [C09](#c09) [C10](#c10)　 · 　**测试**　[T07](#t07) [T10](#t10)
 
 ```mermaid
 flowchart TB
-  A["授权后 Analysis.getTables"] --> B["去重并检查范围"]
-  B --> C{"本查询已固定该键？"}
-  C -->|否| D["在预算内批量读取"]
-  D --> E["固定命中、缺失或超时"]
-  C -->|是| F["本地查询映射"]
+  A["授权后 Analysis.getTables"] --> B["核验范围并按完整键去重"]
+  B --> C{"查询内已有结果或在途请求？"}
+  C -->|否| D{"截止前可取得读取资源？"}
+  D -->|是| I["传递剩余时间给 M07 批读"]
+  D -->|否| J["固定回退原因，不发请求"]
+  I --> K{"按时完成且记录有效？"}
+  K -->|否| L["固定回退，超时取消并拒收迟到结果"]
+  K -->|是| E["固定版本"]
+  J --> F["查询内映射"]
+  L --> F
+  C -->|是| F
   E --> F
-  F --> G["结束时清理"]
+  F --> G["只在本地选源，查询结束时清理"]
 ```
 
 **接入点**　在 `LogicalPlanner.plan(Analysis, Stage, boolean)` 拿到已授权的原始句柄，首次成本估计前调用拟增的 `Metadata.prepareManagedStatistics`。只接纳 `TASK + SELECT` 及其诊断查询。排除写入、维护、视图和身份不明的代理路径。`SHOW STATS` 与 `EXPLAIN` 经 `QueryExplainer` 的内层查询进入相同入口，避免外层改写覆盖内层结果。
 
-**实现**　以 `queryId` 管理上下文，按 K 去重。多个 provider 共用本查询的一份快照，每个键只发起一次逻辑读取。连接、执行、取回共用预算。超时取消操作、释放连接并固定回退，迟到结果不能覆写。刷新后下一条查询可见新版。`cleanupQuery` 覆盖成功、失败和取消，禁止异步回调重新登记已结束的查询。
+**计时**　按[总体设计第 5.1 节](../hbo-design/design-v1.md#planning-reads)，在首次准备合格键时为 `queryId` 记录单调时钟截止时刻。后续 provider、内层查询的重复入口与新增批次沿用同一时刻。每次申请并发名额、取连接和调用 [M07](#m07) 时只传剩余时间，执行、取回、解码和固定结果均计入。余量耗尽就停止等待，不按每个键重置。1.4 只接入托管行数，HBO 到 4.1 才复用这一约束。
 
-**验收**　注入空库、超时、取消和并发刷新。检查自连接和重复成本枚举不会反复访问统计库。失效时禁止同步扫描 MySQL 补统计。确保预取失败不吞掉原有权限错误及查询取消信号。
+**批读与回退**　使用完整 K 去重。多个 provider 共用一份快照，同键在途请求也只读一次。限制并发、连接和排队容量，读写分别占用各自的名额。仅固定截止前通过校验的记录，其余键保留原生路径。不为缺项同步扫描 MySQL。超时取消操作并拒收迟到结果，失效连接丢弃，实际释放后归还名额。并发刷新只影响后续查询。原生权限错误及查询取消向上传递，`cleanupQuery` 覆盖成功、失败和取消，禁止回调重新登记已结束的查询。
+
+**验收**　按[验收手册 3.5](acceptance.md#planning-reads)覆盖空库、自连接、重复估计、并发刷新、排队饱和、超时与取消。比对查询端和统计库端的读取次数及资源回收记录。
 
 <a id="m13"></a>
 
@@ -470,10 +478,13 @@ flowchart TB
   A -.-> F["字段决策和版本"]
   C -.-> G["扫描节点与估计"]
   F --> H["按查询与关系关联"]
+  I["M12 批次、等待与回退原因"] --> H
   G --> H
 ```
 
 **取证**　在选源处记录 `queryId`、查询内关系标识、字段、原始已知性、最终来源、采用版本和原因。抽样时在扫描处记录 `planNodeId`、同一关系标识、实际输入 NDV 和输出行数，预计算短路单列。只记录实际参与的列，不得把已预取、未输出的列算作消费。
+
+**耗时**　用同一 `queryId` 关联 M12 的去重键数、批次、剩余时间、各段等待、是否取得连接、取消和释放时点。区分未查库、未命中、超时、命中未采用和实际补缺。与 Trino 的规划时间、端到端时间和 coordinator CPU 对照，不为诊断补读统计库。
 
 **实现**　`SHOW STATS` 保留原来的列结构，诊断使用隔离环境受限日志。用同一查询内的句柄到短标识映射关联事件，不输出 SQL、常量、凭据、掩码内容或异权范围值。拒用时不查其他范围的版本号。不得为产生日志额外触发一次估计。
 
@@ -588,7 +599,7 @@ flowchart TB
 | <a id="n06"></a>**N06** | `G/managedstats/PostgresManagedStatisticsStore.java` | `reserveBatch`、`publish`、`readPublished`、`confirmBatch`，内部 `Batch`、`Snapshot`、`PublishResult` | 预留序号、事务 UPSERT、按键批读、提交不明回查。读写资源和时限分离。1.5 扩展载荷，不增加第二条独立发布路径 | [M04](#m04) [M05](#m05) [M06](#m06) [M07](#m07) [M16](#m16) · [T03](#t03) [T04](#t04) [T06](#t06) |
 | <a id="n07"></a>**N07** | `J/JdbcAnalyzePropertiesProvider.java` | `getAnalyzeProperties()` | 可选提供者返回属性元数据。未绑定时返回的属性列表为空，不给所有 JDBC 数据源开放采集 | [M08](#m08) · [T04](#t04) |
 | <a id="n08"></a>**N08** | `Y/MySqlAnalyzeProperties.java`、`Y/MySqlMetadataFactory.java` | `getAnalyzeProperties`、`decodeColumns`，工厂重写 `create(JdbcClient)` | 解析目标和列。工厂继承 `DefaultJdbcMetadataFactory`，复用事务缓存客户端，将原监听器集合和预计算开关传给 N02 | [M08](#m08) [M10](#m10) [M16](#m16) · [T03](#t03) [T04](#t04) [T05](#t05) [T06](#t06) |
-| <a id="n09"></a>**N09** | `G/managedstats/ManagedStatisticsManager.java` | `registerTarget`、`begin`、`stage`、`takePending`、`prepare`、`lookup`、`recordScan`、`cleanup` | 维护查询级上下文、一次性移交与预取快照。用查询内短标识关联原始关系、选源与消费，结束释放。避免暴露原始权限键 | [M11](#m11) [M12](#m12) [M15](#m15) · [T05](#t05) [T06](#t06) [T07](#t07) [T08](#t08) [T10](#t10) |
+| <a id="n09"></a>**N09** | `G/managedstats/ManagedStatisticsManager.java` | `registerTarget`、`begin`、`stage`、`takePending`、`prepare`、`lookup`、`recordScan`、`cleanup` | 维护查询级截止时刻、一次性移交和按键去重的预取快照。向 N06 传递剩余时间，记录读库等待与回退。用查询内短标识关联原始关系、选源与消费，结束释放。避免暴露原始权限键 | [M11](#m11) [M12](#m12) [M15](#m15) · [T05](#t05) [T06](#t06) [T07](#t07) [T08](#t08) [T10](#t10) |
 | <a id="n10"></a>**N10** | `G/managedstats/PendingStatisticsPublication.java` | `fromComputedStatistics`、`publishAsync` | 校验并复制单份聚合值，冻结 K、代次、批次与采集时间。由 M11 在原事务成功后异步发布，受写预算约束 | [M11](#m11) [M16](#m16) · [T03](#t03) [T04](#t04) [T05](#t05) [T06](#t06) |
 | <a id="n11"></a>**N11** | `G/managedstats/ManagedStatisticsMerger.java` | `merge`、`isConsistent`，内部 `Decision`、`MergeResult` | 按表及列逐字段补缺，保留原始组供回退，输出有效统计及来源。纯函数不访问数据库 | [M14](#m14) [M17](#m17) · [T09](#t09) |
 
@@ -641,10 +652,10 @@ T01、T02 的 1.1 实测记录见[验收证据](acceptance.md#p1-01-tests)，其
 | <a id="t04"></a>**T04** | 新增 `YT/TestMySqlManagedStatisticsMetadata.java`（与 T01 同文件） | `testManagedProperties`、`testRowCountDescriptor`、`testSingleColumnDescriptor` | 对照裸 ANALYZE，验证未知目标、空清单、重复或未知列、类型和指标声明。回归 [TestAnalyzer.testAnalyze](../../core/trino-main/src/test/java/io/trino/sql/analyzer/TestAnalyzer.java#L3575) | [M08](#m08) [M10](#m10) [M16](#m16) |
 | <a id="t05"></a>**T05** | 新增 `YT/TestMySqlManagedAnalyze.java` | `testPublishRowCount`、`testDeniedRead`、`testDeniedInsert`、`testRestrictedMaintainer` | 真实 MySQL 与独立统计库。撤去两项原生授权分别拒绝，旧版保留。空表为零，目标表行数与真实 COUNT 相同 | [M09](#m09) [M10](#m10) [M11](#m11) |
 | <a id="t06"></a>**T06** | 新增 `GT/managedstats/TestManagedStatisticsPublication.java`，扩展 [TestQueryStateMachine.java](../../core/trino-main/src/test/java/io/trino/execution/TestQueryStateMachine.java#L333) | `testIncompletePayload`、`testSingleHandoff`、`testPublishAfterCommit`、`testCancelDuringPublish` | 用受控 future 证明清理前移交、原提交失败不发布、确认前不成功、重复回调不双写。取消与提交竞争按第 3.2 节分类 | [M11](#m11) [M16](#m16) |
-| <a id="t07"></a>**T07** | 新增 `GT/managedstats/TestManagedStatisticsQuery.java` | `testPinnedVersionAcrossProviders`、`testDeadlineAndLateResult`、`testCleanup` | 计数批量读次数，覆盖同表多次估计、并发刷新、超时、读取异常和取消。新查询取新版本，结束后无残留上下文 | [M12](#m12) |
+| <a id="t07"></a>**T07** | 新增 `GT/managedstats/TestManagedStatisticsQuery.java` | `testPinnedVersionAcrossProviders`、`testDeadlineAndLateResult`、`testBoundedConnectionWait`、`testCleanup` | 核对首次截止时刻、传给 M07 的余量和批读次数，注入队列饱和及迟到结果，覆盖同表多次估计、并发刷新、超时、读取异常和取消。新查询取新版本，结束后无残留上下文 | [M12](#m12) |
 | <a id="t08"></a>**T08** | 扩展 [TestTableScanStatsRule.java](../../core/trino-main/src/test/java/io/trino/cost/TestTableScanStatsRule.java#L33) | `testPrecalculatedWins`、`testRecordConsumedColumn`、`testEqualityEstimateUsesManagedNdv` | 短路时 provider 不应被调用，未投影列不算采用。保留已有 [testZeroStatsForTableScan](../../core/trino-main/src/test/java/io/trino/cost/TestTableScanStatsRule.java#L100) | [M13](#m13) [M15](#m15) |
 | <a id="t09"></a>**T09** | 新增 `GT/managedstats/TestManagedStatisticsMerger.java` | `testUnknownAndKnownZero`、`testPreserveNativeColumns`、`testInconsistentGroup` | 覆盖第 3.3 节全部分支。比较原对象与结果字段，确认无原地修改，合法零不被替换 | [M14](#m14) [M17](#m17) |
-| <a id="t10"></a>**T10** | 新增 `YT/TestMySqlManagedStatisticsQuery.java` | `testNextTaskSelectUsesPublishedNdv`、`testNoCrossIdentityReuse`、`testReadFailureFallsBack` | 独立连接和真实 TASK 查询。对照各自的基线结果，串联发布版、实际消费、SHOW STATS、EXPLAIN。按[正向回放](acceptance.md#replay)另做冻结环境复跑 | [M15](#m15) [M18](#m18) |
+| <a id="t10"></a>**T10** | 新增 `YT/TestMySqlManagedStatisticsQuery.java` | `testNextTaskSelectUsesPublishedNdv`、`testNoCrossIdentityReuse`、`testReadFailureFallsBack`、`testPlanningReadBudget` | 独立连接和真实 TASK 查询。1.4 按[手册 3.5](acceptance.md#planning-reads)记录等待、回退与实际访问次数。对照各自的基线结果，串联发布版、实际消费、SHOW STATS、EXPLAIN。按[正向回放](acceptance.md#replay)另做冻结环境复跑 | [M12](#m12) [M15](#m15) [M18](#m18) |
 
 ### A.5　实际改动如何回填
 
