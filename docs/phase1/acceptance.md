@@ -2,7 +2,7 @@
 
 [技术设计](design-v1.md) · [工程实施](implementation.md) · [研发进度](progress.md) · [技术决策](decisions.md) · **测试验收**
 
-**当前结论**　负责人已确认步骤 1.1 正式交付。M01–M03 已通过 [P1-00 技术验收](#p1-01-review)并[合入本地 `develop`](#p1-01-merge)。步骤 1.2 未启动，阶段 1 终验未执行。阶段 0 的 S01–S09 归档与各步实测结果见[证据索引](#results)。
+**当前结论**　负责人已确认步骤 1.1 正式交付。M01–M03 已通过 [P1-00 技术验收](#p1-01-review)并[合入本地 `develop`](#p1-01-merge)。步骤 1.2 [整改](#p1-02-r01)后已获 P1-00 批准交付并[合入本地 `develop`](#p1-02-merge)。阶段 1 终验未执行。阶段 0 的 S01–S09 归档与各步实测结果见[证据索引](#results)。
 
 **通过的关键证据**　从业务 `queryId` 能追到扫描节点实际使用的列去重值数（NDV）、统计来源和采集版本，并能与该身份的原生查询结果逐行核对。只有发布成功、`SHOW STATS` 有数或执行更快，均不足以判定通过。允许优化器保留原计划。
 
@@ -203,7 +203,7 @@ WHERE i_manager_id = 1;
 | P1-PREP 文档基线 | `ba9150705165` → `de89d841e17c` → `b7e30ef33426` | 本地已集成，负责人批准该次文档合入的 CI 例外 | [交接及 Git 复核](progress.md#handoff)，下方 P1-00-01 记录仅覆盖文档 |
 | P1-PREP 原生基线 | `b7e30ef33426` | 474 通过、5 跳过、0 失败、0 错误 | [20261213T092856Z](#prep-t0)，不计作 1.1 功能验收 |
 | 1.1 M01–M03 | `9ed3a8c66a7c` → `e02c9f2d11a8`（实测）→ `d0d3d47affdd`（合入） | [P1-00 技术验收通过](#p1-01-review)，[负责人已确认正式交付](decisions.md#p1-01-delivery) | [本地 T2](#p1-01-tests) · [逐文件改动](../P1-01.md) · [合入核验](#p1-01-merge) |
-| 1.2 M04–M07 | — | 未验证 | — |
+| 1.2 M04–M07 | `0b8d849b7df4` → `3d5385a8249b` → `58a455619da3` | [已集成，R01 已关闭](#p1-02-merge)。T03 17 项通过，T2 共 521 通过、5 既有跳过、0 失败、0 错误 | [准入](#p1-02-tests) · [首轮](#p1-02-results) · [整改](#p1-02-r01) · [逐文件清单](../P1-02.md) |
 | 1.3 M08–M11 | — | 未验证 | — |
 | 1.4 M12–M15 | — | 未验证 | — |
 | 1.5 M16–M18 | — | 未验证 | — |
@@ -319,7 +319,115 @@ T=TestAnalyzer,TestTableScanStatsRule,TestQueryStateMachine,TestTracingMetadata,
 
 **正式交付**　[负责人已确认 1.1 正式交付](decisions.md#p1-01-delivery)。本地合入、跳过 CI 和保留功能分支的授权见[合入记录](#p1-01-merge)。按[现行代码管理规范](../code-manage.md#合并顺序)，CI 不阻塞准入。
 
-**下一步**　1.2 未启动。启动时由负责人确认 [D9、D10 和 D12 的相关事项](decisions.md#open)，P1-00 核对决策与[交接记录](progress.md#handoff)后再安排 M04–M07 研发。
+<a id="p1-02-tests"></a>
+
+### 4.5　P1-02 准入复核和测试记录
+
+2026-12-19，`feature/phase1-statistics-store`。本地目录 `target/p1-02/20261219T103644Z/`，构建产物不入库。
+
+**交接复核**　[独立交接文档](../handover/phase1/P1-01.md)第 8 节保留提交当时的状态，后续以 [P1-00 验收](#p1-01-review)、[负责人确认](decisions.md#p1-01-delivery)和[合入记录](#p1-01-merge)为准。`develop` 与 `origin/develop` 均为 `10a6b77c239b`，包含 `97573d417558` 和 `d0d3d47affdd`。合入点与第二父提交的树一致，其后至起点只改文档。改前核对 1.1 的 15 份文件摘要和 T2 的 18 份 XML，均一致。旧 XML 已另存于本轮 `P1-01/`。
+
+**T0**　使用[1.1 的 M、T、S、B、A 变量](implementation.md#p1-01-handoff)，在起点执行 `./mvnw -o -pl "core/trino-spi,$M" -Dtest="$T,$S,$B,$A" airstyle:check test -fae -B -ntp`。退出码 0，7 个模块成功。18 个类共 509 项，504 通过、0 失败、0 错误、5 个既有跳过，逐类计数与 1.1 T2 一致。见 `T0.log`、`T0.exit`、`T0-summary.json` 和 `T0/`。
+
+**环境**　[D9、D12](decisions.md#p1-02-start) 已确认。首次拉取镜像时 Docker Hub 响应超时，重试成功。`docker image inspect postgres:18` 核对 arm64 和摘要 `sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579`，`docker run --rm --network none postgres:18 postgres --version` 返回 18.7（Debian 18.7-1.pgdg13+5）。此项仅核对镜像，不能代替真实发布测试。
+
+<a id="p1-02-results"></a>
+
+### 4.6　P1-02 步骤 1.2 实测 · 20261219T103644Z
+
+**结论**　2026-12-20 本地 T03、七模块回归和主模块定向打包验证通过。代码截至 `4367b00c59df`，工作树与[准入轮次](#p1-02-tests)相同。本节保留首轮记录。P1-00 此后提出阻断问题，见 [P1-02-R01](#p1-02-r01)。
+
+**运行条件**　Trino 485-SNAPSHOT、Temurin 25.0.4、Maven 3.9.16、Docker 29.10.1。测试连接实际返回 PostgreSQL 18.7 和 pgJDBC 42.7.15。使用上节的 arm64 镜像。每轮新建独立 Testcontainers 实例，在 `managed_stats` 一次部署 001，每例清空测试表，容器关闭即销毁。初始化及故障注入使用容器建库账号，读取反例切换为只有 schema 使用权和表查询权的 `stats_reader`。该角色不能取序号或发布。未连接业务 PostgreSQL。W、R、X 的范围来自受控映射及测试访问控制，不能代替后续 MySQL 真实授权验收。
+
+**复现命令**　在仓库根执行。M、T、S、B、A 沿用[步骤 1.1 的变量](implementation.md#p1-01-handoff)。离线命令依赖已有 Maven 缓存。T03 仅需 Docker 和 PostgreSQL，跨模块回归还运行已有 MySQL 用例。
+
+```bash
+C=TestPostgresManagedStatisticsStore
+./mvnw -o -pl core/trino-main -Dtest="$C" -Dincludes='**/*PostgresManagedStatisticsStore.java' airstyle:format test -B -ntp
+./mvnw -o -pl "core/trino-spi,$M" -Dtest="$T,$S,$B,$A,$C" airstyle:check test -fae -B -ntp
+./mvnw -o -pl core/trino-main -Dtest="$C" airstyle:check verify -B -ntp
+```
+
+#### 执行记录
+
+下表轮次对应本机 `target/p1-02/20261219T103644Z/` 下的同名 `.log` 和 `.exit`。早期轮次按当时代码执行，累计用例不重复相加。方法、场景和预期见 [T03 映射](../P1-02.md#t03)。
+
+| 轮次 | 退出码 | 结果及处置 |
+| --- | --- | --- |
+| `docs-prep`、`decisions` | 各 0 | `./mvnw -o -pl docs test -B -ntp`，验证准入和决策记录对应的文档模块 |
+| `M04-red` → `M04` | 1 → 0 | 部署脚本缺失，初始化报错。增加 N05 后 2 项通过，提交 `b7113b5d7afd` |
+| `M05-red` → `M05` | 1 → 0 | 新存储类尚不存在，测试编译失败。实现预留和事务发布后 3 项通过，提交 `e13963e65380` |
+| `M06-red` → `M06` | 1 → 0 | 缺少分类和复核 API，测试编译失败。实现后 8 项通过，提交 `cf7bb6188d44` |
+| `M07-red` → `M07` | 1 → 0 | 缺少读接口和快照类型，测试编译失败。实现后 13 项通过，但持锁读写分别耗时 1,002 和 5,003 毫秒，超出 D12 预算 |
+| `D12-red`、`D12-repro` | 各 1 | 新测试引用了未命名的 lambda 参数，先修正测试编译。增加预算断言后 14 项中 `testLockTimeouts` 失败，锁等待为 1,005 和 5,003 毫秒 |
+| `D12` | 0 | 保留原预算和断言，加入服务端语句超时与网络清理余量。14 项全过，锁等待为 907 和 4,522 毫秒。与 M07 一起提交 `4367b00c59df` |
+| `T2` | 0 | 7 模块、19 类、523 项。518 通过、5 既有跳过、0 失败、0 错误。T03 14 项全过，持锁读写分别为 913 和 4,520 毫秒 |
+| `verify` | 0 | 主模块定向 14 项通过，持锁读写分别为 909 和 4,523 毫秒。确认 JAR 含存储类与字节一致的 001 脚本。按当前构建配置，SpotBugs 与 PMD 未执行 |
+| `docs-final` | 0 | `./mvnw -o -pl docs test -B -ntp` 通过。另对五份管理文档、代码清单和交接文档核对本地链接，862 处目标有效。14 个 T03 方法均与 Surefire 报告及源码对应 |
+
+**T2 对照**　逐类比较 18 个基线类的测试方法、出现次数和跳过状态，均一致。跳过项为 `TestAnalyzer.testInWithNumericTypes` 及 `TestMySqlTableStatisticsMySql8Histograms` 的 `testNotAnalyzed`、`testAverageColumnLength`、`testMaterializedView`、`testPartitionedTable`。T2 新增一类 14 项。原始报告及摘要见 `T0/`、`T2/`、`T0-summary.json`、`T2-summary.json`、`comparison.json`。打包核对见 `package.txt`，本地证据完整性见 `SHA256SUMS`。
+
+#### D12 时间与故障证据
+
+单次操作通过单调时钟计算剩余预算。登录时使用当次剩余时间，服务端 `statement_timeout` 取开连接时剩余毫秒的九成。每个阻塞阶段重新设置网络超时，保留最多 25 毫秒用于错误传播和关闭连接。提交异常后的自动复核沿用剩余写预算。事后独立 `confirmBatch` 使用读预算。获取连接耗尽调用方 50 毫秒预算的测试验证了超时和关闭。
+
+| 人工行数 | 预留代次（毫秒） | 发布（毫秒） | 读回（毫秒） |
+| --- | ---: | ---: | ---: |
+| 0 | 9.299 | 13.871 | 9.511 |
+| 18,000 | 8.530 | 9.488 | 9.923 |
+| 9,223,372,036,854,775,807 | 6.420 | 7.760 | 7.961 |
+
+耗时来自 T2 的 `testRoundTrip`，每个值各一次本机单键调用，含连接。仅为保护值验证，不据此推断生产性能或确定 1.4 预算。
+
+- **事务**　数据库触发器在写入后抛错，首写失败无记录，刷新失败保留旧行。提交前同步使用独立读连接，放行后再次查询。并发测试等待 `pg_locks` 确认竞争，覆盖旧批晚到和同批重试。
+- **回执**　JDBC 代理在真实提交或回滚后抛异常，覆盖缺失、原版、旧版、新版及复核不可用。复核使用新连接，未分配新代次。模拟的是客户端丢失提交应答，未进行物理断网或数据库主备切换。
+- **读取**　W、R 的键及返回值一致，异租户 X 和旧映射不命中。损坏批次不污染同次批读的合法键，已返回的快照不随刷新变化。空集未获取连接。此步未装配生产开关，完整业务查询关闭后库端零访问仍按 [I03](progress.md#issues) 跟踪。
+
+<a id="p1-02-r01"></a>
+
+### 4.7　P1-02-R01 批次 ID 校验整改 · 20261219T170817Z-R01
+
+**原验收结论保留**　P1-00 对 `032a5cbb5573` 暂不通过。原有 `testMixedBatch` 将批次 ID 改成 `wrong`，只能覆盖前缀丢失。M06、M07 共用的 `Batch` 构造器允许代次正确但 UUID 非法的记录。此次只整改该缺陷，由 P1-00 复验。
+
+**对照条件**　沿用[首轮 T2 环境与命令](#p1-02-results)，隔离 PostgreSQL 18.7、pgJDBC 42.7.15。2026-12-20 本机运行目录 `target/p1-02/20261219T170817Z-R01/`。先校验首轮 110 份证据摘要，再运行原 T03。仅改测试后执行 `red`，生产源码仍与 `032a5cbb5573` 一致。修复前后测试源码 SHA-256 相同，见 `red-source.sha256`、`fixed-source.sha256` 及 `tests-only.patch`。
+
+| 用例 | 修复前在真实 PostgreSQL 上的观察 | 修复后 |
+| --- | --- | --- |
+| `testMixedBatchWithInvalidUuid(Path)` | 混合读取多返回了 `8:wrong` 对应的 18,000 行记录 | 只返回合法范围的零行快照 |
+| `testConfirmBatchWithInvalidUuid` | 正常发布后只损坏 UUID，复核抛出 `SQLException: Conflicting statistics for the same generation` | 损坏前返回 `PUBLISHED`，损坏后返回 `UNKNOWN` |
+| `testBatchIdFormat` | 直接构造 `7:wrong` 未抛出预期的参数异常 | 接受合法随机 UUID，拒绝错代、前导零、非法字符、缩写、错误版本或变体及附加内容 |
+| `testDuplicateAndConflict` | 原例使用 `:other`，会被新的格式校验提前拦截 | 改用相同代次和另一个合法 UUID，仍断言业务冲突异常、载荷与发布时间不变 |
+
+**复现**　`baseline` 使用 `./mvnw -o -pl core/trino-main -Dtest=TestPostgresManagedStatisticsStore airstyle:check test -B -ntp`。在单独的原提交检出中，仅引入修复提交对测试文件的改动即可复现 `red`。该轮只格式化测试文件。修复后 T03、T2 及定向 `verify` 依次对应[上节三条命令](#p1-02-results)。本地 `.log`、`.exit`、`*-summary.json` 和 XML 按轮次保存。
+
+| 轮次 | 退出码 | 执行 | 通过 | 失败 | 错误 | 跳过 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `baseline` 改前原 T03 | 0 | 14 | 14 | 0 | 0 | 0 |
+| `red` 仅改测试 | 1 | 17 | 14 | 2 | 1 | 0 |
+| `T03` 修复后 | 0 | 17 | 17 | 0 | 0 | 0 |
+| `T2` 七模块、19 类 | 0 | 526 | 521 | 0 | 0 | 5 |
+| `verify` 主模块定向 | 0 | 17 | 17 | 0 | 0 | 0 |
+
+**结果**　修复提交 `b937dce61be0bde8a12eae3d0669cf3d44d0da88`。对照首轮 523 项 Surefire 用例，逐类、逐方法比较次数和状态，原 518 项通过及 5 项跳过保持一致，仅新增上述 3 项通过。原测试只替换一个冲突输入，未删除或弱化断言。见 `comparison.json`、[源码与测试映射](../P1-02.md#r01)。定向 `verify` 生成的 JAR 中 `Batch` 与本轮编译产物一致，见 `package.txt`。本地证据清单见 `SHA256SUMS`。SpotBugs 与 PMD 按现有构建配置未执行。本次按整改通知不执行远端 CI。
+
+**剩余边界**　格式校验无法证明 UUID 的生成来源或识别被替换成另一个合法 UUID 的数据。合法同代异批仍按冲突处理。未迁移或清理现存数据库记录。首次验收暂不通过，后续交付结论见[合入记录](#p1-02-merge)。
+
+<a id="p1-02-merge"></a>
+
+### 4.8　P1-02 步骤 1.2 本地合入 · 2026-12-28
+
+**交付依据**　[负责人确认](decisions.md#p1-02-delivery) P1-00 已批准 P1-02 交付。R01 关闭。1.2 范围仅为 M04–M07 人工行数存储。1.3 启动和 D11 尚未批准。
+
+**版本核对**　合并第一父提交为 `0b8d849b7df4`，第二父提交为 `58a455619da3`。按[交接命令](../handover/phase1/P1-02.md#commits)查询合并 SHA。重放前后 9 个提交逐一核对标题与变更路径，5 个代码提交的补丁相同。重放后文件树 `cf33ec590e01ed402b4c1bf1eb4a5aea1f4cbeb5` 与合并预演一致。合并时仅追加或修订 7 份交付与管理文档，保留 `develop` 的 D12 规划读取保护设计。
+
+**本轮实测**　沿用[4.6 的 T2 和 verify 命令](#p1-02-results)。JDK 25、PostgreSQL 18.7、pgJDBC 42.7.15。两轮测试均使用真实隔离库。耗时取 `testLockTimeouts` 单次日志，仅核对读 1 秒、写 5 秒的保护值。
+
+| 工作树及命令 | 结果 | 持锁读 / 写 |
+| --- | --- | --- |
+| 重放前 `7e6d3c4e3395`，七模块 T2 | 19 类 526 项，521 通过、0 失败、0 错误、5 既有跳过，包含 T03 全部 17 项 | 911 / 4514 ms |
+| 重放后合并工作树，主模块定向 `verify` | T03 17 项全部通过，0 失败、0 错误、0 跳过。按构建配置未执行 SpotBugs 和 PMD | 912 / 4520 ms |
+
+**证据边界**　T2 跳过方法与 4.6 记录一致。本次未执行远端 CI。4.6、4.7 的原始目录在本机未找到，旧轮次依据已提交的记录，未重新校验旧文件。新日志、退出码、XML、结果摘要和提交映射仅在本机保存，可在仓库根目录执行 `(cd target/p1-02/20261227T162929Z-merge && shasum -a 256 -c SHA256SUMS)`。其他工作树需重新执行测试。
 
 <a id="final"></a>
 
