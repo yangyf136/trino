@@ -52,7 +52,7 @@
 | --- | --- | --- | --- |
 | 1.1 | [M01–M03](design-v1.md#m01) | 0.1 的表、列和身份对照条件 | 对象绑定、权限映射与一致的复用判定 |
 | 1.2 | [M04–M07](design-v1.md#m04) | 1.1 的统计键与适用范围 | 可重试、可按版本回读的行数发布 |
-| 1.3 | [M08–M11](design-v1.md#m08) | 1.2 的发布及失败保护 | 真实 MySQL 采集批次、发布版本和授权反例 |
+| 1.3 | [M08–M11](design-v1.md#m08) | 1.2 的发布及失败保护、[D11 方案 A](decisions.md#p1-03-start) | 真实 MySQL 采集批次、发布版本、授权反例及[取消与复核证据](acceptance.md#d11-tests) |
 | 1.4 | [M12–M15](design-v1.md#m12) | 1.3 的真实发布记录、[D12 查询读取保护](decisions.md#d12-planning) | 扫描端行数选源、拒用与原生回退证据，附[等待分解与资源回收记录](acceptance.md#planning-reads) |
 | 1.5 | [M16–M18](design-v1.md#m16) | 1.4 的读取通路及原生确实缺失 NDV 的列 | 发布后首条独立查询的估计、版本、来源和结果对照 |
 
@@ -153,7 +153,9 @@ P1-02 · 1.2 PostgreSQL 统计存储 · M04–M07
 ```text
 P1-03 · 1.3 MySQL 托管 ANALYZE · M08–M11
 分支 feature/phase1-mysql-analyze
-先读 docs/handover/phase1/P1-02.md，核对 1.2 验收、交付、合入和负责人对 D11 的确认。用真实 MySQL 与独立统计库执行 T04–T06。核对 COUNT(*)、撤权、取消、原事务失败和重复回调。通过统计库验值。
+先读 docs/handover/phase1/P1-02.md 和本页第 7 节。按 decisions.md 的 D11 方案 A 执行，只采整表行数。
+核对本地开发起点和前置回归。T04–T06 用真实 MySQL、独立 PostgreSQL 和受控回调验证。
+按 acceptance.md 第 3.4 节分别登记语句终态、发布结果和库内版本。不得提前接入规划器读取或 NDV。
 ```
 
 ```text
@@ -324,4 +326,21 @@ B=TestManagedStatisticsScope,TestManagedStatisticsConfig
 
 ### 交付与准入
 
-按[负责人批准的同步方式](decisions.md#p1-02-delivery)保留原始提交备份，重放后以 `58a455619da3` 为第二父提交[合入本地 `develop`](acceptance.md#p1-02-merge)。P1-03 先核对 `git merge-base --is-ancestor 58a455619da3 develop` 退出码为 0。负责人确认 [D11](design-v1.md#publication) 并批准启动后方可开展 1.3。M08 装配时补验关闭路径，M11 用 T06 验证提交、取消和断线时的维护结果。
+按[负责人批准的同步方式](decisions.md#p1-02-delivery)保留原始提交备份。重放后的 `58a455619da3` 是[合入提交](acceptance.md#p1-02-merge) `368a4a0c39ac` 的第二父提交。P1-00 已复核该提交在本地 `develop` 中，负责人已[确认 D11 并批准启动 1.3](decisions.md#p1-03-start)。
+
+<a id="p1-03-plan"></a>
+
+## 7　P1-03 步骤 1.3 启动与实施顺序
+
+**当前范围**　先将编号规范和 D11 文档合入本地 `develop`，核验后从该合入点创建 `feature/phase1-mysql-analyze`。本次仅完成启动准备，M08–M11 尚未编码。上一步的[独立交接文档](../handover/phase1/P1-02.md)保留合入当时的审批状态，后续授权以[决策记录](decisions.md#p1-03-start)为准。
+
+**开发前复核**　记录实际分支、HEAD 和与本地 `develop` 的 merge-base。按[分支起点](progress.md#p1-03-base)定位文档合入提交，核对它和 `368a4a0c39ac` 均为当前 HEAD 的祖先。按[前置回归](acceptance.md#p1-03-entry)的同一组用例建立本步 T0，保留环境、命令、退出码和逐项差异。重新登记 W、R、X、源端身份、有效期及冻结代次。
+
+| 顺序 | 输入与实施范围 | 验证和移交 |
+| --- | --- | --- |
+| [M08](design-v1.md#m08) | 在真实 MySQL 插件中装配 M01，仅显式托管请求走新路径。1.3 不接受列参数 | T04 核对参数、描述和裸 `ANALYZE`。其他 JDBC catalog 保持原状 |
+| [M09](design-v1.md#m09) | 用 M03 复核维护资格、原生读取与 `INSERT` 授权，独立核实源代理。拒绝显式事务中的托管请求 | T05 分别验证显式事务、撤权、策略变化和代理未知。拒绝时不预留批次、不采集 |
+| [M10](design-v1.md#m10) | 用 M01、M08 描述原表和无分组 `ROW_COUNT`，复用 Trino 聚合 | T04、T05 核对空表零值和冻结表的独立 `COUNT(*)` |
+| [M11](design-v1.md#m11) | 连接 M06、M09 和 M10。一次预留、暂存与移交，在原事务成功后异步发布 | T05、T06 通过独立连接验值，覆盖取消、断线、重复回调和提交复核。装配后补齐 [I03](progress.md#issues) |
+
+**交付边界**　按[验证矩阵](acceptance.md#d11-tests)记录真实采集和异常证据。仅从独立统计库核对版本与行数，不以 `SHOW STATS` 或扫描估计验收本步。提交 T2、逐文件映射和遗留清单后交 P1-00 审查。1.4 另行准入。

@@ -19,7 +19,7 @@
 
 [总体设计第 8 节](../hbo-design/design-v1.md#phase-1)规定 `0.1 → 1.1 → 1.2 → 1.3 → 1.4 → 1.5` 的交付顺序。[需求中的采集与选源规则](../hbo-design/requirements.md#L39)和[权限与发布边界](../hbo-design/design-v1.md#L29)适用于每一步。
 
-业务语句限 `retry_policy=TASK` 的 `SELECT`，沿用 B 组关闭原生 AQP 总开关和两项动作。维护人单独执行 `ANALYZE`。独立 PostgreSQL 只承担统计存储。其他业务源、空值比例采集、值域、文本大小、方案 4、HBO、评分、AQP 改造及收益矩阵按[后续排期](../hbo-design/design-v1.md#phase-2)推进。本阶段要保护下推关系，不要求推导任意下推结果的统计。
+业务语句限 `retry_policy=TASK` 的 `SELECT`，沿用 B 组关闭原生 AQP 总开关和两项动作。维护人按 [D11 方案 A](decisions.md#p1-03-start) 在独立自动提交会话执行托管 `ANALYZE`。独立 PostgreSQL 只承担统计存储。其他业务源、空值比例采集、值域、文本大小、方案 4、HBO、评分、AQP 改造及收益矩阵按[后续排期](../hbo-design/design-v1.md#phase-2)推进。本阶段要保护下推关系，不要求推导任意下推结果的统计。
 
 一条查询必须能关联到扫描节点实际使用的统计字段、来源和发布版本。各步骤的[验收标准](acceptance.md#gates)与[原生对照](acceptance.md#baseline)由测试验收文档维护。
 
@@ -62,7 +62,7 @@ flowchart TB
   end
   scope -.->|维护资格| collect
   MySQL -->|采集数据| collect
-  collect -->|完整批次| store
+  collect -->|Trino 自动提交成功后发布完整批次| store
   scope -.->|共享范围| read
   MySQL -->|原生统计| read
   store -->|已发布版本| read
@@ -118,7 +118,16 @@ flowchart TB
 
 **时间与键**　1.2 的输入 `Measurement` 是 `Batch`、UTC 采集时刻和非负行数。采集时刻截到微秒，避免数据库时间精度引起重放误判。`Snapshot` 追加数据库生成的 `publishedAt`，该值表示写入时点，不用于排序。整张表的完整 K 来自 M03，必须先完成授权。装配与 Trino 请求生命周期归 1.3。
 
-**待评审的提交边界**　[统计写算子](../../core/trino-main/src/main/java/io/trino/operator/StatisticsWriterOperator.java#L125)触发回调早于 [Trino 最终提交](../../core/trino-main/src/main/java/io/trino/execution/QueryStateMachine.java#L1257)。建议先限自动提交的维护语句。回调暂存，Trino 自动提交成功后发布，PostgreSQL 确认后才报告维护成功。若提交后发生取消或客户端断线，数据库可能已经有完整新版。该窗口必须按批次复核。若要求所有终态失败都不可见，需进一步决定跨系统协调方式。
+**D11 方案 A 已批准**　[统计写算子](../../core/trino-main/src/main/java/io/trino/operator/StatisticsWriterOperator.java#L133)调用统计写入回调时，[Trino 自动提交](../../core/trino-main/src/main/java/io/trino/execution/QueryStateMachine.java#L1276)尚未完成。回调只暂存。M11 在原事务提交成功后调用 [`publish`](../../core/trino-main/src/main/java/io/trino/managedstats/PostgresManagedStatisticsStore.java#L113)，分别判定库内发布结果和语句终态。发布开始前收到取消，丢弃暂存结果。发布过程中取消或断线，按原批次复核，不能从语句失败推断统计库已回滚。
+
+| 统计库证据 | 本批次结论 | 维护语句处理 |
+| --- | --- | --- |
+| `PUBLISHED` 或 `DUPLICATE` | 已确认发布或原样重放 | 仅在未取消、未失败且满足原生完成条件时允许成功 |
+| 明确未提交或同代冲突 | 本次发布失败 | 报告失败，保留已有完整版本 |
+| `UNKNOWN` | 当前无法证明已发布或未发布 | 不报成功。保留原测量，只读复核，不重新发号或盲重试 |
+| `SUPERSEDED` | 更新代次已生效，旧批次是否曾生效无法推断 | 不报本批次已确认发布，不覆盖新版 |
+
+所有分支均遵循[取消和断线规则](decisions.md#p1-03-start)。复核只更新批次证据，已取消或失败的 Trino 终态不可逆。
 
 ### 3.3　方案 1 选源真值表
 
@@ -338,7 +347,7 @@ flowchart LR
 flowchart TB
   A["visitAnalyze 登记列引用"] --> B["原有 INSERT 校验"]
   B --> C["Analyzer 检查列读取"]
-  C --> D["复核范围与维护资格"]
+  C --> D{"自动提交、范围和维护资格均通过？"}
   D -->|通过| E["允许 begin"]
   B -->|拒绝| F["采集失败，旧版保留"]
   C -->|拒绝| F
@@ -347,7 +356,7 @@ flowchart TB
 
 **关键顺序**　`StatementAnalyzer.visitAnalyze` 在注册列引用和检查 `INSERT` 前已请求采集描述。列读取校验由 `Analyzer.analyze` 稍后执行。即使只采一列，也保留上游对全部登记列的读取检查。
 
-**实现**　在开始实际采集前检查 W 的维护资格和可见范围，并核实行过滤、列掩码及代理范围。原生授权拒绝按原路径报错，管理员映射不能赋予权限。若存在行过滤或掩码，拒绝本阶段整表托管采集，防止把原始聚合错误标记为受限数据。
+**实现**　引擎在预留批次和采集前核实托管请求处于独立自动提交上下文，拒绝显式事务。检查 W 的维护资格、可见范围、行过滤和列掩码。从实际源连接或独立可信证据核实代理身份，不得使用清单自证或采信会话自报值。代理未知或不匹配时拒绝。原生授权拒绝按原路径报错，管理员映射不能赋予权限。若存在行过滤或掩码，拒绝本阶段整表托管采集，防止把原始聚合错误标记为受限数据。
 
 **验收**　已有 V1 时分别撤读、撤 `INSERT`、撤维护资格、加行过滤或掩码。每次检查语句失败、无新发布、原适用身份仍能回读 V1。恢复授权后正例通过。
 
@@ -382,18 +391,26 @@ flowchart TB
   A["begin 绑定 K、批次与查询"] --> B["coordinator 统计写算子"]
   B --> C["finish 校验并暂存不可变值"]
   C --> D["移交待发布对象，再清理查询"]
-  D --> E{"Trino 自动提交成功？"}
-  E -->|否| F["丢弃暂存，保留旧版"]
-  E -->|是| G["事务发布并确认"]
-  G -->|成功| H["允许维护成功"]
-  G -->|应答丢失| I["按原批次回读"]
+  D --> E{"清理和 Trino 自动提交成功？"}
+  E -->|否| F["丢弃暂存，不发布"]
+  E -->|是| Q{"发布开始前已取消？"}
+  Q -->|是| F
+  Q -->|否| G["异步发布原批次"]
+  G -->|正常返回或明确失败| J{"判定批次结果"}
+  G -->|回执不明、取消或断线| I["按原批次复核，保留取消语义"]
+  I --> J
+  J -->|PUBLISHED 或 DUPLICATE| H["仅未取消且未失败时放行原生完成条件"]
+  J -->|UNKNOWN 或 SUPERSEDED| K["不报成功，不重发"]
+  J -->|明确失败| L["保留失败原因"]
 ```
 
 **分流**　`MetadataManager` 只为明确的托管请求、已准入的 connector 和已核实的原始句柄登记上下文。描述走 MySQL 实现。begin 沿用原 catalog、事务和扫描句柄，预留批次并返回 `AnalyzeTableHandle`。finish 按查询、目标和批次匹配，无分组结果只移交一次。托管目标由 coordinator 接管 begin 和 finish，普通目标继续 connector 三步回调。
 
-**提交**　现有 `transitionToFinishing` 先清理 metadata 后异步提交。建议在清理前取走待发布对象。清理或原事务失败、提交前已取消则放弃。在自动提交成功回调中将发布交给有界 I/O 执行器，确认后才设置完成条件。不得阻塞直接回调线程或等成功响应发出后才发布。非托管查询不新增等待。取消与提交交错按[确认边界](#publication)复核。
+**移交与发布**　[进入 FINISHING](../../core/trino-main/src/main/java/io/trino/execution/QueryStateMachine.java#L1257) 后，在 `cleanupQuery` 前一次性取走待发布对象。清理或原事务提交失败时释放对象。提交成功回调只向有界 I/O 执行器派发工作，不阻塞直接回调线程。任务出队时仍须让取消和发布开始互斥，排队期间已取消则不调用发布。重复回调不得再次移交、发号或写库。
 
-**验收**　空回调、多分组、错句柄、缺块、清理失败或原事务失败均不发布。重复完成只移交一次。回调已到但事务未提交时，其他读者只能看到 V1。原生目标回调次数和顺序与基线一致。
+**完成与复核**　托管请求必须同时满足[原生完成条件](../../core/trino-main/src/main/java/io/trino/execution/QueryStateMachine.java#L1306)和[发布确认条件](#publication)。即使结果页已消费，也不能在确认前完成。提交应答丢失时沿用 M06 的新连接复核及剩余写预算。发布中取消或断线时，保留原 `Measurement`，按原 K、代次、批次、采集时间和行数核对。后续单独复核使用只读 [`confirmBatch`](../../core/trino-main/src/main/java/io/trino/managedstats/PostgresManagedStatisticsStore.java#L163)。不因复核改写语句终态，完成清理后释放查询上下文及连接。非托管查询不新增等待。
+
+**验收**　空回调、多分组、错句柄、缺块、清理失败或原事务失败均不发布。重复完成只移交一次。回调已到但事务未提交时，其他读者只能看到 V1。原生目标回调次数和顺序与基线一致。用[发布与取消验收矩阵](acceptance.md#d11-tests)覆盖原事务成功至发布开始的间隔，以及统计库提交与客户端收到回执之间的间隔。
 
 ### 4.4　步骤 1.4 · 接入方案 1，先验证表行数
 
@@ -610,7 +627,7 @@ flowchart TB
 | <a id="n07"></a>**N07** | `J/JdbcAnalyzePropertiesProvider.java` | `getAnalyzeProperties()` | 可选提供者返回属性元数据。未绑定时返回的属性列表为空，不给所有 JDBC 数据源开放采集 | [M08](#m08) · [T04](#t04) |
 | <a id="n08"></a>**N08** | `Y/MySqlAnalyzeProperties.java`、`Y/MySqlMetadataFactory.java` | `getAnalyzeProperties`、`decodeColumns`，工厂重写 `create(JdbcClient)` | 解析目标和列。工厂继承 `DefaultJdbcMetadataFactory`，复用事务缓存客户端，将原监听器集合和预计算开关传给 N02 | [M08](#m08) [M10](#m10) [M16](#m16) · [T03](#t03) [T04](#t04) [T05](#t05) [T06](#t06) |
 | <a id="n09"></a>**N09** | `G/managedstats/ManagedStatisticsManager.java` | `registerTarget`、`begin`、`stage`、`takePending`、`prepare`、`lookup`、`recordScan`、`cleanup` | 维护查询级截止时刻、一次性移交和按键去重的预取快照。向 N06 传递剩余时间，记录读库等待与回退。用查询内短标识关联原始关系、选源与消费，结束释放。避免暴露原始权限键 | [M11](#m11) [M12](#m12) [M15](#m15) · [T05](#t05) [T06](#t06) [T07](#t07) [T08](#t08) [T10](#t10) |
-| <a id="n10"></a>**N10** | `G/managedstats/PendingStatisticsPublication.java` | `fromComputedStatistics`、`publishAsync` | 校验并复制单份聚合值，冻结 K、代次、批次与采集时间。由 M11 在原事务成功后异步发布，受写预算约束 | [M11](#m11) [M16](#m16) · [T03](#t03) [T04](#t04) [T05](#t05) [T06](#t06) |
+| <a id="n10"></a>**N10** | `G/managedstats/PendingStatisticsPublication.java` | `fromComputedStatistics`、`publishAsync` | 校验并复制单份聚合值，冻结 K、代次、批次与采集时间。M11 在原事务提交成功后异步发布，受写预算约束。保留原 `Measurement` 供复核 | [M11](#m11) [M16](#m16) · [T03](#t03) [T04](#t04) [T05](#t05) [T06](#t06) |
 | <a id="n11"></a>**N11** | `G/managedstats/ManagedStatisticsMerger.java` | `merge`、`isConsistent`，内部 `Decision`、`MergeResult` | 按表及列逐字段补缺，保留原始组供回退，输出有效统计及来源。纯函数不访问数据库 | [M14](#m14) [M17](#m17) · [T09](#t09) |
 
 ### A.2　拟修改的已有文件与方法
@@ -626,7 +643,7 @@ C01、C02 已在 1.1 实现，链接指向实际方法。其余条目的链接�
 | <a id="c05"></a>**C05** | [MySqlClientModule.java](../../plugin/trino-mysql/src/main/java/io/trino/plugin/mysql/MySqlClientModule.java#L48) | `setup(Binder)` | 仅在 MySQL 绑定 N08 的提供者和元数据工厂。覆盖 [JdbcMetadataFactory 默认绑定](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcModule.java#L66)，继续复用 [create 的事务缓存](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/DefaultJdbcMetadataFactory.java#L46) | [M08](#m08) · [T04](#t04) |
 | <a id="c06"></a>**C06** | [MetadataManager.java](../../core/trino-main/src/main/java/io/trino/metadata/MetadataManager.java#L209) | 构造函数、[getStatisticsCollectionMetadata](../../core/trino-main/src/main/java/io/trino/metadata/MetadataManager.java#L1167)、[beginStatisticsCollection](../../core/trino-main/src/main/java/io/trino/metadata/MetadataManager.java#L1178)、[finishStatisticsCollection](../../core/trino-main/src/main/java/io/trino/metadata/MetadataManager.java#L1190)、[getTableStatistics](../../core/trino-main/src/main/java/io/trino/metadata/MetadataManager.java#L560)、[cleanupQuery](../../core/trino-main/src/main/java/io/trino/metadata/MetadataManager.java#L1232) | 注入可选 N09。显式托管目标与原生回调分流。复核有效范围，注册、暂存、交接。读取原生统计后仅在合格范围调用 N11，查询结束释放。实现 C07 新接口 | [M09](#m09) [M11](#m11) [M12](#m12) [M14](#m14) · [T05](#t05) [T06](#t06) [T07](#t07) [T09](#t09) |
 | <a id="c07"></a>**C07** | [Metadata.java](../../core/trino-main/src/main/java/io/trino/metadata/Metadata.java#L190)、[TracingMetadata.java](../../core/trino-main/src/main/java/io/trino/tracing/TracingMetadata.java#L348)、[AbstractMockMetadata.java](../../core/trino-main/src/test/java/io/trino/metadata/AbstractMockMetadata.java#L251) | 新增 `prepareManagedStatistics`、`takePendingStatisticsPublication`、`recordManagedStatisticsScan` | 批量登记并预取、清理前一次性提取待发布值、记录扫描消费。同步更新引擎 tracing 委托及测试替身。无托管上下文时分别为空操作、无待发布对象、无记录 | [M11](#m11) [M12](#m12) [M15](#m15) · [T05](#t05) [T06](#t06) [T07](#t07) [T08](#t08) [T10](#t10) |
-| <a id="c08"></a>**C08** | [QueryStateMachine.java](../../core/trino-main/src/main/java/io/trino/execution/QueryStateMachine.java#L1257) | `transitionToFinishing` 及其提交成功、失败回调，核对 `transitionToFinishedIfReady`、`transitionToFailed` | 清理前提取暂存结果，提交成功后衔接发布 future。确认成功才放行完成标志，失败保留首个异常。非托管查询保持现有提交路径 | [M11](#m11) · [T05](#t05) [T06](#t06) |
+| <a id="c08"></a>**C08** | [QueryStateMachine.java](../../core/trino-main/src/main/java/io/trino/execution/QueryStateMachine.java#L1257) | `transitionToFinishing` 及其提交成功、失败回调，核对 `transitionToFinishedIfReady`、[`transitionToCanceled`](../../core/trino-main/src/main/java/io/trino/execution/QueryStateMachine.java#L1321)、`transitionToFailed` | 清理前一次移交，原事务成功后衔接发布 future。按 [D11](#publication) 控制发布开始与完成，保留取消状态和首个失败原因。非托管查询保持现有提交路径 | [M11](#m11) · [T05](#t05) [T06](#t06) |
 | <a id="c09"></a>**C09** | [ServerMainModule.java](../../core/trino-main/src/main/java/io/trino/server/ServerMainModule.java#L201)、[PlanTester.java](../../core/trino-main/src/main/java/io/trino/testing/PlanTester.java#L408)、[TestingMetadataManager.java](../../core/trino-main/src/test/java/io/trino/metadata/TestingMetadataManager.java#L109) | `setup`、`PlanTester` 构造函数、`TestingMetadataManager.Builder.build` | 注册可选协调器依赖和配置，只有启用的 coordinator 建立统计库访问与受管执行器，worker 及默认测试用空实现。更新直接构造 `MetadataManager` 的两个位置 | [M11](#m11) [M12](#m12) · [T05](#t05) [T06](#t06) [T07](#t07) |
 | <a id="c10"></a>**C10** | [LogicalPlanner.java](../../core/trino-main/src/main/java/io/trino/sql/planner/LogicalPlanner.java#L256) | `plan(Analysis, Stage, boolean)` | 在首次成本估计前按 [Analysis.getTables](../../core/trino-main/src/main/java/io/trino/sql/analyzer/Analysis.java#L683) 取得授权完成的基础表，调用 C07，区分维护和查询。重复规划只取已固定的上下文 | [M12](#m12) · [T07](#t07) |
 | <a id="c11"></a>**C11** | [TableScanStatsRule.java](../../core/trino-main/src/main/java/io/trino/cost/TableScanStatsRule.java#L55)、[StatsCalculatorModule.java](../../core/trino-main/src/main/java/io/trino/cost/StatsCalculatorModule.java#L62) | `TableScanStatsRule` 构造函数、`doCalculate`、`StatsRulesProvider.get` | 用规则工厂已有的 `Metadata` 传入 C07 的诊断入口。标注预计算与实际统计输入，关联查询、节点和关系。保留原短路顺序及数值算法，不新增统计库请求 | [M13](#m13) [M15](#m15) · [T01](#t01) [T08](#t08) [T10](#t10) |
@@ -659,9 +676,9 @@ T01–T10 按验证场景分组，按[测试层次](acceptance.md#test-levels)�
 | <a id="t01"></a>**T01** | 新增 `YT/TestMySqlManagedStatisticsMetadata.java` | `testBaseRelationIdentity`、`testRejectSyntheticRelation`、`testProjectionBinding`、`testOriginalSchema`、`testUnsupportedColumn`、`testControlledIdentities` | 同名异对象、过滤、限制、Join、视图、分区、裁列、原列完整性和真实身份联调。再跑 [TestJdbcTableHandle.testEquivalence](../../plugin/trino-base-jdbc/src/test/java/io/trino/plugin/jdbc/TestJdbcTableHandle.java#L40) | [M01](#m01) [M13](#m13) |
 | <a id="t02"></a>**T02** | 新增 `GT/managedstats/TestManagedStatisticsScope.java`、`TestManagedStatisticsConfig.java`，与 T01 联调 | `testEquivalentReaders`、`testScopeIsolation`、`testStaleMapping`、`testMappingCannotGrantAccess`、`testInvalidManifest`、`testKeyDimensions`、`testClusterCatalogAndProxy`、`testRebuildAndProjection`、`testRemoteComponents`、`testDefaults`、`testExplicitPropertyMappings` | 受控时钟测到期边界。参数化改变集群、租户、过滤、掩码、代理和代次。核对授权及键，禁止跨范围缓存命中 | [M02](#m02) [M03](#m03) |
 | <a id="t03"></a>**T03** | [TestPostgresManagedStatisticsStore.java](../../core/trino-main/src/test/java/io/trino/managedstats/TestPostgresManagedStatisticsStore.java) | `testRoundTrip`、`testAtomicRollback`、`testDuplicateAndConflict`、`testOlderBatchFinishesLast`、`testLostAcknowledgement`、`testBatchIdFormat`、`testMixedBatchWithInvalidUuid`、`testConfirmBatchWithInvalidUuid` 等见[测试映射](../P1-02.md#t03)。`testReplaceColumnGroup` 留给 1.5 | 用真实 PostgreSQL 两连接和屏障验证提交边界，复核丢失回执、旧批晚到、范围隔离与超时 | [M04](#m04) [M05](#m05) [M06](#m06) [M07](#m07) [M16](#m16) |
-| <a id="t04"></a>**T04** | 新增 `YT/TestMySqlManagedStatisticsMetadata.java`（与 T01 同文件） | `testManagedProperties`、`testRowCountDescriptor`、`testSingleColumnDescriptor` | 对照裸 ANALYZE，验证未知目标、空清单、重复或未知列、类型和指标声明。回归 [TestAnalyzer.testAnalyze](../../core/trino-main/src/test/java/io/trino/sql/analyzer/TestAnalyzer.java#L3575) | [M08](#m08) [M10](#m10) [M16](#m16) |
-| <a id="t05"></a>**T05** | 新增 `YT/TestMySqlManagedAnalyze.java` | `testPublishRowCount`、`testDeniedRead`、`testDeniedInsert`、`testRestrictedMaintainer` | 真实 MySQL 与独立统计库。撤去两项原生授权分别拒绝，旧版保留。空表为零，目标表行数与真实 COUNT 相同 | [M09](#m09) [M10](#m10) [M11](#m11) |
-| <a id="t06"></a>**T06** | 新增 `GT/managedstats/TestManagedStatisticsPublication.java`，扩展 [TestQueryStateMachine.java](../../core/trino-main/src/test/java/io/trino/execution/TestQueryStateMachine.java#L333) | `testIncompletePayload`、`testSingleHandoff`、`testPublishAfterCommit`、`testCancelDuringPublish` | 用受控 future 证明清理前移交、原提交失败不发布、确认前不成功、重复回调不双写。取消与提交竞争按第 3.2 节分类 | [M11](#m11) [M16](#m16) |
+| <a id="t04"></a>**T04** | 扩展 `YT/TestMySqlManagedStatisticsMetadata.java`（与 T01 同文件） | `testManagedProperties`、`testRowCountDescriptor`。`testSingleColumnDescriptor` 留给 1.5 | 对照裸 ANALYZE，验证未知目标、类型和指标声明。1.3 拒绝指定列，1.5 补验空清单、重复或未知列。回归 [TestAnalyzer.testAnalyze](../../core/trino-main/src/test/java/io/trino/sql/analyzer/TestAnalyzer.java#L3575) | [M08](#m08) [M10](#m10) [M16](#m16) |
+| <a id="t05"></a>**T05** | 新增 `YT/TestMySqlManagedAnalyze.java` | `testPublishRowCount`、`testDeniedRead`、`testDeniedInsert`、`testRestrictedMaintainer`、`testRejectExplicitTransaction`、`testDisabledStoreAccess` | 真实 MySQL 与独立统计库。撤权、未知代理及显式事务均拒绝，旧版保留。空表为零，行数与 COUNT 一致，关闭时统计库零访问 | [M09](#m09) [M10](#m10) [M11](#m11) |
+| <a id="t06"></a>**T06** | 新增 `GT/managedstats/TestManagedStatisticsPublication.java`，扩展 [TestQueryStateMachine.java](../../core/trino-main/src/test/java/io/trino/execution/TestQueryStateMachine.java#L333) | `testIncompletePayload`、`testSingleHandoff`、`testPublishAfterCommit`、`testCancelBeforePublish`、`testCancelDuringPublish`、`testDisconnectDuringPublish`、`testPublicationOutcome` | 用受控 future 验证清理前移交、原事务失败不发布、确认前不成功、重复回调不双写。按 [D11 验收矩阵](acceptance.md#d11-tests) 验证取消、断线及各类回执 | [M11](#m11) [M16](#m16) |
 | <a id="t07"></a>**T07** | 新增 `GT/managedstats/TestManagedStatisticsQuery.java` | `testPinnedVersionAcrossProviders`、`testDeadlineAndLateResult`、`testBoundedConnectionWait`、`testCleanup` | 核对首次截止时刻、传给 M07 的余量和批读次数，注入队列饱和及迟到结果，覆盖同表多次估计、并发刷新、超时、读取异常和取消。新查询取新版本，结束后无残留上下文 | [M12](#m12) |
 | <a id="t08"></a>**T08** | 扩展 [TestTableScanStatsRule.java](../../core/trino-main/src/test/java/io/trino/cost/TestTableScanStatsRule.java#L33) | `testPrecalculatedWins`、`testRecordConsumedColumn`、`testEqualityEstimateUsesManagedNdv` | 短路时 provider 不应被调用，未投影列不算采用。保留已有 [testZeroStatsForTableScan](../../core/trino-main/src/test/java/io/trino/cost/TestTableScanStatsRule.java#L100) | [M13](#m13) [M15](#m15) |
 | <a id="t09"></a>**T09** | 新增 `GT/managedstats/TestManagedStatisticsMerger.java` | `testUnknownAndKnownZero`、`testPreserveNativeColumns`、`testInconsistentGroup` | 覆盖第 3.3 节全部分支。比较原对象与结果字段，确认无原地修改，合法零不被替换 | [M14](#m14) [M17](#m17) |
