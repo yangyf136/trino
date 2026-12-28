@@ -1,6 +1,6 @@
 # 阶段 1　工程实施与交接
 
-[技术设计](design-v1.md) · **工程实施** · [研发进度](progress.md) · [技术决策](decisions.md) · [测试验收](acceptance.md)
+[技术设计](design-v1.md) · **工程实施** · [研发进度](progress.md) · [技术决策](decisions.md) · [测试验收](acceptance.md) · [编号规范](#numbering)
 
 本页依据[总体设计的交付顺序](../hbo-design/design-v1.md#phase-1)、[仓库要求](../../AGENTS.md)与[代码管理规范](../code-manage.md)组织。实施策略变化时更新本页。实际分支、提交、完成情况与遗留事项见[研发进度](progress.md)。
 
@@ -14,6 +14,34 @@
 | 重大决策、取舍与确认范围 | [决策历史](decisions.md#history) | 每次重要决策后 |
 | 基线、实际结论、运行号与脱敏证据 | [测试验收](acceptance.md#results) | 每轮测试或验收后 |
 
+<a id="numbering"></a>
+
+## 阶段 1 编号规范
+
+按前缀查类别，按完整编号查具体条目。下表列出阶段 1 已使用的编号范围。决策是否获批查[决策历史](decisions.md#history)，模块是否交付查[进度台账](progress.md#deps)，测试是否通过查[实测证据](acceptance.md#results)。
+
+| 编号 | 含义 | 查阅位置与示例 |
+| --- | --- | --- |
+| `1.1`–`1.5` | 交付步骤，按“阶段.步骤”书写 | [五步实施顺序](#steps)中的 1.3 是 MySQL 托管行数采集。引用文档章节时写“第 1.3 节” |
+| `P1-00`–`P1-06` | 阶段 1 的聊天编号（Phase 1） | [聊天分工](#chats)中 P1-00 负责总控，P1-01 至 P1-05 依次负责五步研发，P1-06 负责独立验收 |
+| `P1-PREP`、`PREP-01`–`PREP-09` | 研发准备及其检查项（Preparation） | [准备清单](progress.md#prep)中的 PREP-08 核对原生测试基线 |
+| `Q1`–`Q7` | 工程实施方案中提请负责人确认的议题（Question） | [工程实施决策](decisions.md#approved)保留原议题号，Q6、Q7 分别对应技术决策 D7、D8 |
+| `D1`–`D12` | 技术决策（Decision） | [决策编号速查](decisions.md#decision-index)列出每项取舍及其依据 |
+| `M01`–`M18` | 功能模块（Module） | [模块台账](progress.md#deps)按 M 编号关联直接依赖、设计、代码、测试与提交 |
+| `N01`–`N11` | 新增代码或数据库对象（New） | [附录 A.1](design-v1.md#n01)中的 N05 对应统计库建表脚本 |
+| `C01`–`C11` | 修改已有代码或配置（Change） | [附录 A.2](design-v1.md#c01)中的 C08 对应查询状态机的提交回调 |
+| `R01`–`R10` | 复用已有调用点（Reuse） | [附录 A.3](design-v1.md#r01)中的 R06 标出统计写入调用链，供核对与回归 |
+| `T0`–`T3` | 测试层次（Test），表示何时验证 | [测试层次](acceptance.md#test-levels)依次为改造前基线、模块定向测试、步骤集成回归、阶段独立验收 |
+| `T01`–`T10` | 测试组（Test），表示验证哪些行为 | [附录 A.4](design-v1.md#test-map)按组列出测试类、方法和断言。一个组可跨多个模块或步骤 |
+| `I01`–`I06` | 遗留事项（Issue） | [问题台账](progress.md#issues)记录影响、解除条件及复验依据 |
+| `A01`–`A15` | 阶段终验条目（Acceptance） | [独立验收清单](acceptance.md#final)中的 A11 要求关闭托管功能后统计库零访问 |
+
+**登记与引用**　各类独立编号。新增条目沿用同类格式顺序追加，已引用的编号在改名、迁移或关闭后保留。D、Q 的序号不补零，M、N、C、R、I、A 和测试组使用两位序号。跨文档引用时保留前导零、连字符和所属步骤。
+
+- **测试层次、测试组与轮次**　`T1` 指模块定向测试，`T01` 指 MySQL 对象识别与列绑定测试组。[T0-04](acceptance.md#prep-t0) 是基线测试的第 4 次执行，与测试组 [T04](design-v1.md#t04) 分开记录。
+- **带聊天编号的记录**　[P1-00-01](decisions.md#history) 是总控的文档基线记录。[P1-02-R01](acceptance.md#p1-02-r01) 是步骤 1.2 的批次 ID 校验整改，单独的 [R01](design-v1.md#r01) 指 JDBC 表句柄复用点。
+- **实验标识**　[阶段 0 归档](acceptance.md#baseline)中的 S01–S09 是实验步骤，Q52 是 TPC-DS 查询，H1、H2 是留出样本。[正向回放](acceptance.md#replay)中的 A–D 是操作分组，V1、V2 等指示例统计版本。
+
 <a id="steps"></a>
 
 ## 1　五步实施顺序
@@ -24,7 +52,7 @@
 | --- | --- | --- | --- |
 | 1.1 | [M01–M03](design-v1.md#m01) | 0.1 的表、列和身份对照条件 | 对象绑定、权限映射与一致的复用判定 |
 | 1.2 | [M04–M07](design-v1.md#m04) | 1.1 的统计键与适用范围 | 可重试、可按版本回读的行数发布 |
-| 1.3 | [M08–M11](design-v1.md#m08) | 1.2 的发布及失败保护 | 真实 MySQL 采集批次、发布版本和授权反例 |
+| 1.3 | [M08–M11](design-v1.md#m08) | 1.2 的发布及失败保护、[D11 方案 A](decisions.md#p1-03-start) | 真实 MySQL 采集批次、发布版本、授权反例及[取消与复核证据](acceptance.md#d11-tests) |
 | 1.4 | [M12–M15](design-v1.md#m12) | 1.3 的真实发布记录、[D12 查询读取保护](decisions.md#d12-planning) | 扫描端行数选源、拒用与原生回退证据，附[等待分解与资源回收记录](acceptance.md#planning-reads) |
 | 1.5 | [M16–M18](design-v1.md#m16) | 1.4 的读取通路及原生确实缺失 NDV 的列 | 发布后首条独立查询的估计、版本、来源和结果对照 |
 
@@ -125,7 +153,9 @@ P1-02 · 1.2 PostgreSQL 统计存储 · M04–M07
 ```text
 P1-03 · 1.3 MySQL 托管 ANALYZE · M08–M11
 分支 feature/phase1-mysql-analyze
-先读 docs/handover/phase1/P1-02.md，核对 1.2 验收、交付、合入和负责人对 D11 的确认。用真实 MySQL 与独立统计库执行 T04–T06。核对 COUNT(*)、撤权、取消、原事务失败和重复回调。通过统计库验值。
+先读 docs/handover/phase1/P1-02.md 和本页第 7 节。按 decisions.md 的 D11 方案 A 执行，只采整表行数。
+核对本地开发起点和前置回归。T04–T06 用真实 MySQL、独立 PostgreSQL 和受控回调验证。
+按 acceptance.md 第 3.4 节分别登记语句终态、发布结果和库内版本。不得提前接入规划器读取或 NDV。
 ```
 
 ```text
@@ -296,4 +326,21 @@ B=TestManagedStatisticsScope,TestManagedStatisticsConfig
 
 ### 交付与准入
 
-按[负责人批准的同步方式](decisions.md#p1-02-delivery)保留原始提交备份，重放后以 `58a455619da3` 为第二父提交[合入本地 `develop`](acceptance.md#p1-02-merge)。P1-03 先核对 `git merge-base --is-ancestor 58a455619da3 develop` 退出码为 0。负责人确认 [D11](design-v1.md#publication) 并批准启动后方可开展 1.3。M08 装配时补验关闭路径，M11 用 T06 验证提交、取消和断线时的维护结果。
+按[负责人批准的同步方式](decisions.md#p1-02-delivery)保留原始提交备份。重放后的 `58a455619da3` 是[合入提交](acceptance.md#p1-02-merge) `368a4a0c39ac` 的第二父提交。P1-00 已复核该提交在本地 `develop` 中，负责人已[确认 D11 并批准启动 1.3](decisions.md#p1-03-start)。
+
+<a id="p1-03-plan"></a>
+
+## 7　P1-03 步骤 1.3 启动与实施顺序
+
+**当前范围**　先将编号规范和 D11 文档合入本地 `develop`，核验后从该合入点创建 `feature/phase1-mysql-analyze`。本次仅完成启动准备，M08–M11 尚未编码。上一步的[独立交接文档](../handover/phase1/P1-02.md)保留合入当时的审批状态，后续授权以[决策记录](decisions.md#p1-03-start)为准。
+
+**开发前复核**　记录实际分支、HEAD 和与本地 `develop` 的 merge-base。按[分支起点](progress.md#p1-03-base)定位文档合入提交，核对它和 `368a4a0c39ac` 均为当前 HEAD 的祖先。按[前置回归](acceptance.md#p1-03-entry)的同一组用例建立本步 T0，保留环境、命令、退出码和逐项差异。重新登记 W、R、X、源端身份、有效期及冻结代次。
+
+| 顺序 | 输入与实施范围 | 验证和移交 |
+| --- | --- | --- |
+| [M08](design-v1.md#m08) | 在真实 MySQL 插件中装配 M01，仅显式托管请求走新路径。1.3 不接受列参数 | T04 核对参数、描述和裸 `ANALYZE`。其他 JDBC catalog 保持原状 |
+| [M09](design-v1.md#m09) | 用 M03 复核维护资格、原生读取与 `INSERT` 授权，独立核实源代理。拒绝显式事务中的托管请求 | T05 分别验证显式事务、撤权、策略变化和代理未知。拒绝时不预留批次、不采集 |
+| [M10](design-v1.md#m10) | 用 M01、M08 描述原表和无分组 `ROW_COUNT`，复用 Trino 聚合 | T04、T05 核对空表零值和冻结表的独立 `COUNT(*)` |
+| [M11](design-v1.md#m11) | 连接 M06、M09 和 M10。一次预留、暂存与移交，在原事务成功后异步发布 | T05、T06 通过独立连接验值，覆盖取消、断线、重复回调和提交复核。装配后补齐 [I03](progress.md#issues) |
+
+**交付边界**　按[验证矩阵](acceptance.md#d11-tests)记录真实采集和异常证据。仅从独立统计库核对版本与行数，不以 `SHOW STATS` 或扫描估计验收本步。提交 T2、逐文件映射和遗留清单后交 P1-00 审查。1.4 另行准入。
