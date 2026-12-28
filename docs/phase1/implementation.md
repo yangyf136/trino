@@ -1,6 +1,6 @@
 # 阶段 1　工程实施与交接
 
-[技术设计](design-v1.md) · **工程实施** · [研发进度](progress.md) · [技术决策](decisions.md) · [测试验收](acceptance.md)
+[技术设计](design-v1.md) · **工程实施** · [研发进度](progress.md) · [技术决策](decisions.md) · [测试验收](acceptance.md) · [编号规范](#numbering)
 
 本页依据[总体设计的交付顺序](../hbo-design/design-v1.md#phase-1)、[仓库要求](../../AGENTS.md)与[代码管理规范](../code-manage.md)组织。实施策略变化时更新本页。实际分支、提交、完成情况与遗留事项见[研发进度](progress.md)。
 
@@ -13,6 +13,34 @@
 | 实际分支、提交、依赖与遗留项 | [研发进度](progress.md#deps) | 每个模块完成、受阻或步骤交接时 |
 | 重大决策、取舍与确认范围 | [决策历史](decisions.md#history) | 每次重要决策后 |
 | 基线、实际结论、运行号与脱敏证据 | [测试验收](acceptance.md#results) | 每轮测试或验收后 |
+
+<a id="numbering"></a>
+
+## 阶段 1 编号规范
+
+按前缀查类别，按完整编号查具体条目。下表列出阶段 1 已使用的编号范围。决策是否获批查[决策历史](decisions.md#history)，模块是否交付查[进度台账](progress.md#deps)，测试是否通过查[实测证据](acceptance.md#results)。
+
+| 编号 | 含义 | 查阅位置与示例 |
+| --- | --- | --- |
+| `1.1`–`1.5` | 交付步骤，按“阶段.步骤”书写 | [五步实施顺序](#steps)中的 1.3 是 MySQL 托管行数采集。引用文档章节时写“第 1.3 节” |
+| `P1-00`–`P1-06` | 阶段 1 的聊天编号（Phase 1） | [聊天分工](#chats)中 P1-00 负责总控，P1-01 至 P1-05 依次负责五步研发，P1-06 负责独立验收 |
+| `P1-PREP`、`PREP-01`–`PREP-09` | 研发准备及其检查项（Preparation） | [准备清单](progress.md#prep)中的 PREP-08 核对原生测试基线 |
+| `Q1`–`Q7` | 工程实施方案中提请负责人确认的议题（Question） | [工程实施决策](decisions.md#approved)保留原议题号，Q6、Q7 分别对应技术决策 D7、D8 |
+| `D1`–`D12` | 技术决策（Decision） | [决策编号速查](decisions.md#decision-index)列出每项取舍及其依据 |
+| `M01`–`M18` | 功能模块（Module） | [模块台账](progress.md#deps)按 M 编号关联直接依赖、设计、代码、测试与提交 |
+| `N01`–`N11` | 新增代码或数据库对象（New） | [附录 A.1](design-v1.md#n01)中的 N05 对应统计库建表脚本 |
+| `C01`–`C11` | 修改已有代码或配置（Change） | [附录 A.2](design-v1.md#c01)中的 C08 对应查询状态机的提交回调 |
+| `R01`–`R10` | 复用已有调用点（Reuse） | [附录 A.3](design-v1.md#r01)中的 R06 标出统计写入调用链，供核对与回归 |
+| `T0`–`T3` | 测试层次（Test），表示何时验证 | [测试层次](acceptance.md#test-levels)依次为改造前基线、模块定向测试、步骤集成回归、阶段独立验收 |
+| `T01`–`T10` | 测试组（Test），表示验证哪些行为 | [附录 A.4](design-v1.md#test-map)按组列出测试类、方法和断言。一个组可跨多个模块或步骤 |
+| `I01`–`I06` | 遗留事项（Issue） | [问题台账](progress.md#issues)记录影响、解除条件及复验依据 |
+| `A01`–`A15` | 阶段终验条目（Acceptance） | [独立验收清单](acceptance.md#final)中的 A11 要求关闭托管功能后统计库零访问 |
+
+**登记与引用**　各类独立编号。新增条目沿用同类格式顺序追加，已引用的编号在改名、迁移或关闭后保留。D、Q 的序号不补零，M、N、C、R、I、A 和测试组使用两位序号。跨文档引用时保留前导零、连字符和所属步骤。
+
+- **测试层次、测试组与轮次**　`T1` 指模块定向测试，`T01` 指 MySQL 对象识别与列绑定测试组。[T0-04](acceptance.md#prep-t0) 是基线测试的第 4 次执行，与测试组 [T04](design-v1.md#t04) 分开记录。
+- **带聊天编号的记录**　[P1-00-01](decisions.md#history) 是总控的文档基线记录。[P1-02-R01](acceptance.md#p1-02-r01) 是步骤 1.2 的批次 ID 校验整改，单独的 [R01](design-v1.md#r01) 指 JDBC 表句柄复用点。
+- **实验标识**　[阶段 0 归档](acceptance.md#baseline)中的 S01–S09 是实验步骤，Q52 是 TPC-DS 查询，H1、H2 是留出样本。[正向回放](acceptance.md#replay)中的 A–D 是操作分组，V1、V2 等指示例统计版本。
 
 <a id="steps"></a>
 

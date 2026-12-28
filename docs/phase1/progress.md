@@ -1,8 +1,8 @@
 # 阶段 1　研发进度与模块依赖
 
-[技术设计](design-v1.md) · [工程实施](implementation.md) · **研发进度** · [技术决策](decisions.md) · [测试验收](acceptance.md)
+[技术设计](design-v1.md) · [工程实施](implementation.md) · **研发进度** · [技术决策](decisions.md) · [测试验收](acceptance.md) · [编号规范](implementation.md#numbering)
 
-**2026-12-28 集成进度**　步骤 1.1、1.2 已合入本地 `develop`。负责人确认 P1-00 已批准 P1-02 交付，[R01 已关闭](acceptance.md#p1-02-merge)。[交接记录](../handover/phase1/P1-02.md)保留重放前后的提交映射。P1-03 等待 [D11](decisions.md#open) 和启动授权。
+**2026-12-28 集成进度**　步骤 1.1、1.2 已合入本地 `develop`。负责人确认 P1-00 已批准 P1-02 交付，[P1-02-R01 已关闭](acceptance.md#p1-02-merge)。[交接记录](../handover/phase1/P1-02.md)保留重放前后的提交映射。P1-03 等待 [D11](decisions.md#open) 和启动授权。
 
 **2026-12-13 基线审查**　阶段 0 的[实测归档](acceptance.md#baseline)使用源码 `dbe38e991110`。本轮 P1-01 准入复核基于本地 `develop` 的 `b7e30ef33426`。1.1 的本地交付见[代码清单](../P1-01.md)和[回归记录](acceptance.md#p1-01-tests)。`—` 表示尚无记录。
 
@@ -71,7 +71,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 文档基线 · P1-00 | 已集成 | `feature/phase1-docs-baseline` · `d9cc3d25d317` | 原始 `ba9150705165`，恢复 `de89d841e17c` | [本地核验](acceptance.md#results)，远端 CI 获单次例外 | P1-00-01、恢复原历史及本地合入已批准 | `b7e30ef33426` | I04 已关闭，已清理合并后的临时分支 |
 | 1.1 · P1-01 | 已集成 | `feature/phase1-statistics-scope` · `9ed3a8c66a7c` | [5 次代码、2 次文档提交](implementation.md#p1-01-handoff)，截至 `97573d417558` | [P1-00 技术验收通过](acceptance.md#p1-01-review)。[本地 T2](acceptance.md#p1-01-tests) 504 通过、5 既有跳过，CI 按授权跳过 | [已确认正式交付](decisions.md#p1-01-delivery)，已批准本地合入并保留功能分支 | `d0d3d47affdd` | T03 验证真实回读，M08 补测装配，I03 留存关闭时零访问证据 |
-| 1.2 · P1-02 | 已集成 | `feature/phase1-statistics-store` · 重放基线 `0b8d849b7df4` | [5 次代码、4 次文档提交](../handover/phase1/P1-02.md#commits)，截至 `58a455619da3` | [T2](acceptance.md#p1-02-merge) 521 通过、5 既有跳过。T03 17 项通过，未执行远端 CI | [已批准交付及本地合入](decisions.md#p1-02-delivery)，保留功能分支 | [双亲定位](acceptance.md#p1-02-merge) `0b8d849b7df4` + `58a455619da3` | R01 已关闭，真实装配后补验 I03 |
+| 1.2 · P1-02 | 已集成 | `feature/phase1-statistics-store` · 重放基线 `0b8d849b7df4` | [5 次代码、4 次文档提交](../handover/phase1/P1-02.md#commits)，截至 `58a455619da3` | [T2](acceptance.md#p1-02-merge) 521 通过、5 既有跳过。T03 17 项通过，未执行远端 CI | [已批准交付及本地合入](decisions.md#p1-02-delivery)，保留功能分支 | [双亲定位](acceptance.md#p1-02-merge) `0b8d849b7df4` + `58a455619da3` | [P1-02-R01](acceptance.md#p1-02-r01) 已关闭，真实装配后补验 I03 |
 | 1.3 · P1-03 | 未启动 | — | — | — | — | — | 1.2 已合入。待负责人确认 [D11 发布与取消边界](design-v1.md#publication)并批准启动 |
 | 1.4 · P1-04 | 未启动 | — | — | — | — | — | 核对 1.3 合入及 [D12](decisions.md#d12-planning)，按[验收手册 3.5](acceptance.md#planning-reads)实测，参数待定 |
 | 1.5 · P1-05 | 未启动 | — | — | — | — | — | 核对 1.4 合入及真实缺项 |

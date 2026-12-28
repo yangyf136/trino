@@ -1,8 +1,29 @@
 # 阶段 1　技术决策与变更历史
 
-[技术设计](design-v1.md) · [工程实施](implementation.md) · [研发进度](progress.md) · **技术决策** · [测试验收](acceptance.md)
+[技术设计](design-v1.md) · [工程实施](implementation.md) · [研发进度](progress.md) · **技术决策** · [测试验收](acceptance.md) · [编号规范](implementation.md#numbering)
 
 **已知边界**　[总体设计](../hbo-design/design-v1.md#phase-1)和[需求](../hbo-design/requirements.md#L39)限定了阶段范围与统计选源规则。[工程安排](implementation.md#steps)按总体设计的五步顺序组织工作。
+
+<a id="decision-index"></a>
+
+## 技术决策编号速查
+
+**D（Decision）表示技术决策。** 同一项决策从提议、确认到复议沿用原编号。下表按编号查议题，确认范围以对应条目和[变更历史](#history)为准。引用候选方案时同时写明决策号，例如“D10 方案 A”。
+
+| 编号 | 决策议题 | 具体内容与依据 |
+| --- | --- | --- |
+| D1 | 实验目标表与目标列 | [候选表、原生统计缺项与选择依据](#tables) |
+| D2 | 托管统计维护的 SQL 入口 | [`ANALYZE ... WITH` 的目标与列参数](design-v1.md#m08) |
+| D3 | 权限映射与数据代次 | [管理员映射、数据冻结和同名重建](design-v1.md#contracts) |
+| D4 | 引擎与连接器的职责划分 | [代码组织方案与取舍](#organization) |
+| D5 | 统计缓存的作用范围 | [查询内固定快照与跨查询刷新](design-v1.md#m12) |
+| D6 | 实验拓扑与统计库隔离 | [部署选择](#decisions)及[原生对照环境](acceptance.md#environment) |
+| D7 | SPI 扩展范围 | [Q6 对应的目标描述、默认方法与包装器转发](#approved) |
+| D8 | 权限隔离的验证方式 | [Q7 对应的维护人 W、同范围读者 R 和异权读者 X](#approved) |
+| D9 | 统计库版本及驱动依赖 | [PostgreSQL、pgJDBC 和测试环境](#p1-02-start) |
+| D10 | 统计库内的版本管理与事务发布 | [当前表、发号序列、幂等、乱序与提交复核](#p1-02-start) |
+| D11 | Trino 事务与统计发布的先后关系 | [自动提交、取消与回执不明的决策时点](#open)及[发布确认窗口](design-v1.md#publication)，涉及 [M11](design-v1.md#m11) 和 [T06](design-v1.md#t06) |
+| D12 | 存储读写时限与查询规划保护 | 分别查 [1.2 单次存储操作预算](#p1-02-start)和 [1.4 查询级截止时间与回退](#d12-planning) |
 
 <a id="decisions"></a>
 
