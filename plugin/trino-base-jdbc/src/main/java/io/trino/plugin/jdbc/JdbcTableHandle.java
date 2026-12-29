@@ -63,6 +63,8 @@ public final class JdbcTableHandle
     private final int nextSyntheticColumnId;
     private final Optional<String> authorization;
     private final List<JdbcAssignmentItem> updateAssignments;
+    // Opaque digest of the fixed source. No credentials or user identity travel with the scan.
+    private final Optional<String> requiredSource;
 
     public JdbcTableHandle(SchemaTableName schemaTableName, RemoteTableName remoteTableName, Optional<String> comment)
     {
@@ -78,6 +80,21 @@ public final class JdbcTableHandle
                 ImmutableList.of());
     }
 
+    public JdbcTableHandle(
+            JdbcRelationHandle relationHandle,
+            TupleDomain<ColumnHandle> constraint,
+            List<ParameterizedExpression> constraintExpressions,
+            Optional<List<JdbcSortItem>> sortOrder,
+            OptionalLong limit,
+            Optional<List<JdbcColumnHandle>> columns,
+            Optional<Set<SchemaTableName>> otherReferencedTables,
+            int nextSyntheticColumnId,
+            Optional<String> authorization,
+            List<JdbcAssignmentItem> updateAssignments)
+    {
+        this(relationHandle, constraint, constraintExpressions, sortOrder, limit, columns, otherReferencedTables, nextSyntheticColumnId, authorization, updateAssignments, Optional.empty());
+    }
+
     @JsonCreator
     public JdbcTableHandle(
             @JsonProperty("relationHandle") JdbcRelationHandle relationHandle,
@@ -89,7 +106,8 @@ public final class JdbcTableHandle
             @JsonProperty("otherReferencedTables") Optional<Set<SchemaTableName>> otherReferencedTables,
             @JsonProperty("nextSyntheticColumnId") int nextSyntheticColumnId,
             @JsonProperty("authorization") Optional<String> authorization,
-            @JsonProperty("updateAssignments") List<JdbcAssignmentItem> updateAssignments)
+            @JsonProperty("updateAssignments") List<JdbcAssignmentItem> updateAssignments,
+            @JsonProperty("requiredSource") Optional<String> requiredSource)
     {
         this.relationHandle = requireNonNull(relationHandle, "relationHandle is null");
         this.constraint = requireNonNull(constraint, "constraint is null");
@@ -102,6 +120,22 @@ public final class JdbcTableHandle
         this.nextSyntheticColumnId = nextSyntheticColumnId;
         this.authorization = requireNonNull(authorization, "authorization is null");
         this.updateAssignments = ImmutableList.copyOf(updateAssignments);
+        this.requiredSource = requireNonNull(requiredSource, "requiredSource is null");
+        if (requiredSource.isPresent()) {
+            checkState(!requiredSource.orElseThrow().isBlank() && authorization.isEmpty() && updateAssignments.isEmpty() && columns.isPresent(), "Invalid protected scan");
+        }
+    }
+
+    @JsonProperty
+    public Optional<String> getRequiredSource()
+    {
+        return requiredSource;
+    }
+
+    public JdbcTableHandle withRequiredSource(String source, List<JdbcColumnHandle> verifiedColumns)
+    {
+        checkState(requiredSource.isEmpty() && !isSynthetic(), "Expected an unbound base table");
+        return new JdbcTableHandle(relationHandle, constraint, constraintExpressions, sortOrder, limit, Optional.of(verifiedColumns), otherReferencedTables, nextSyntheticColumnId, authorization, updateAssignments, Optional.of(source));
     }
 
     public JdbcTableHandle intersectedWithConstraint(TupleDomain<ColumnHandle> newConstraint)
@@ -116,11 +150,13 @@ public final class JdbcTableHandle
                 otherReferencedTables,
                 nextSyntheticColumnId,
                 authorization,
-                updateAssignments);
+                updateAssignments,
+                requiredSource);
     }
 
     public JdbcTableHandle withAssignments(Map<ColumnHandle, Constant> assignments)
     {
+        checkState(requiredSource.isEmpty(), "Cannot update a protected scan");
         return new JdbcTableHandle(
                 relationHandle,
                 constraint,
@@ -270,13 +306,14 @@ public final class JdbcTableHandle
                 Objects.equals(this.columns, o.columns) &&
                 this.nextSyntheticColumnId == o.nextSyntheticColumnId &&
                 Objects.equals(this.authorization, o.authorization) &&
-                Objects.equals(this.updateAssignments, o.updateAssignments);
+                Objects.equals(this.updateAssignments, o.updateAssignments) &&
+                Objects.equals(this.requiredSource, o.requiredSource);
     }
 
     @Override
     public int hashCode()
     {
-        return Objects.hash(relationHandle, constraint, constraintExpressions, sortOrder, limit, columns, nextSyntheticColumnId, authorization, updateAssignments);
+        return Objects.hash(relationHandle, constraint, constraintExpressions, sortOrder, limit, columns, nextSyntheticColumnId, authorization, updateAssignments, requiredSource);
     }
 
     @Override

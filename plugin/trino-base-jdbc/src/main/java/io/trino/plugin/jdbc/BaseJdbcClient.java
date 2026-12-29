@@ -313,8 +313,18 @@ public abstract class BaseJdbcClient
     @Override
     public List<JdbcColumnHandle> getColumns(ConnectorSession session, SchemaTableName schemaTableName, RemoteTableName remoteTableName)
     {
-        try (Connection connection = connectionFactory.openConnection(session);
-                ResultSet resultSet = getColumns(remoteTableName, connection.getMetaData())) {
+        try (Connection connection = connectionFactory.openConnection(session)) {
+            return readTableColumns(session, connection, schemaTableName, remoteTableName);
+        }
+        catch (SQLException e) {
+            throw new TrinoException(JDBC_ERROR, e);
+        }
+    }
+
+    // Callers verifying a source must read the columns before releasing that connection.
+    protected List<JdbcColumnHandle> readTableColumns(ConnectorSession session, Connection connection, SchemaTableName schemaTableName, RemoteTableName remoteTableName)
+    {
+        try (ResultSet resultSet = getColumns(remoteTableName, connection.getMetaData())) {
             Map<String, CaseSensitivity> caseSensitivityMapping = getCaseSensitivityForColumns(session, connection, schemaTableName, remoteTableName);
             int allColumns = 0;
             List<JdbcColumnHandle> columns = new ArrayList<>();
@@ -640,7 +650,16 @@ public abstract class BaseJdbcClient
             throws SQLException
     {
         verify(tableHandle.getAuthorization().isEmpty(), "Unexpected authorization is required for table: %s", tableHandle);
+        if (tableHandle.getRequiredSource().isPresent()) {
+            return openVerifiedConnection(session, tableHandle.getRequiredSource().orElseThrow());
+        }
         return getConnection(session);
+    }
+
+    protected Connection openVerifiedConnection(ConnectorSession session, String requiredSource)
+            throws SQLException
+    {
+        throw new SQLException("Connector cannot verify the required statistics source");
     }
 
     @Override
@@ -674,7 +693,9 @@ public abstract class BaseJdbcClient
             Map<String, ParameterizedExpression> columnExpressions)
     {
         verify(table.getAuthorization().isEmpty(), "Unexpected authorization is required for table: %s", table);
-        try (Connection connection = connectionFactory.openConnection(session)) {
+        try (Connection connection = table.getRequiredSource().isPresent()
+                ? openVerifiedConnection(session, table.getRequiredSource().orElseThrow())
+                : connectionFactory.openConnection(session)) {
             return prepareQuery(session, connection, table, groupingSets, columns, columnExpressions, Optional.empty());
         }
         catch (SQLException e) {

@@ -296,7 +296,8 @@ public class DefaultJdbcMetadata
                 handle.getOtherReferencedTables(),
                 handle.getNextSyntheticColumnId(),
                 handle.getAuthorization(),
-                handle.getUpdateAssignments());
+                handle.getUpdateAssignments(),
+                handle.getRequiredSource());
 
         return Optional.of(new ConstraintApplicationResult<>(handle, remainingFilter, remainingExpression, precalculateStatisticsForPushdown));
     }
@@ -316,7 +317,8 @@ public class DefaultJdbcMetadata
                 handle.getAllReferencedTables(),
                 handle.getNextSyntheticColumnId(),
                 handle.getAuthorization(),
-                handle.getUpdateAssignments());
+                handle.getUpdateAssignments(),
+                handle.getRequiredSource());
     }
 
     @Override
@@ -375,7 +377,8 @@ public class DefaultJdbcMetadata
                         handle.getOtherReferencedTables(),
                         handle.getNextSyntheticColumnId(),
                         handle.getAuthorization(),
-                        handle.getUpdateAssignments()),
+                        handle.getUpdateAssignments(),
+                        handle.getRequiredSource()),
                 projections,
                 assignments.entrySet().stream()
                         .map(assignment -> new Assignment(
@@ -436,7 +439,8 @@ public class DefaultJdbcMetadata
                         handle.getOtherReferencedTables(),
                         nextSyntheticColumnId,
                         handle.getAuthorization(),
-                        handle.getUpdateAssignments()),
+                        handle.getUpdateAssignments(),
+                        handle.getRequiredSource()),
                 newProjections,
                 outputAssignments,
                 precalculateStatisticsForPushdown));
@@ -610,7 +614,8 @@ public class DefaultJdbcMetadata
                 handle.getAllReferencedTables(),
                 nextSyntheticColumnId,
                 handle.getAuthorization(),
-                handle.getUpdateAssignments());
+                handle.getUpdateAssignments(),
+                handle.getRequiredSource());
 
         return Optional.of(new AggregationApplicationResult<>(handle, projections.build(), resultAssignments.build(), ImmutableMap.of(), precalculateStatisticsForPushdown));
     }
@@ -639,6 +644,11 @@ public class DefaultJdbcMetadata
             Map<String, ColumnHandle> rightAssignments,
             JoinStatistics statistics)
     {
+        // A join cannot be represented by a single full-table source binding.
+        if ((left instanceof JdbcTableHandle leftTable && leftTable.getRequiredSource().isPresent()) ||
+                (right instanceof JdbcTableHandle rightTable && rightTable.getRequiredSource().isPresent())) {
+            return Optional.empty();
+        }
         if (!isComplexJoinPushdownEnabled(session)) {
             // Fallback to the old join pushdown code
             List<JoinCondition> conditions;
@@ -957,7 +967,8 @@ public class DefaultJdbcMetadata
                 handle.getOtherReferencedTables(),
                 handle.getNextSyntheticColumnId(),
                 handle.getAuthorization(),
-                handle.getUpdateAssignments());
+                handle.getUpdateAssignments(),
+                handle.getRequiredSource());
 
         return Optional.of(new LimitApplicationResult<>(handle, jdbcClient.isLimitGuaranteed(session), precalculateStatisticsForPushdown));
     }
@@ -1012,7 +1023,8 @@ public class DefaultJdbcMetadata
                 handle.getOtherReferencedTables(),
                 handle.getNextSyntheticColumnId(),
                 handle.getAuthorization(),
-                handle.getUpdateAssignments());
+                handle.getUpdateAssignments(),
+                handle.getRequiredSource());
 
         return Optional.of(new TopNApplicationResult<>(sortedTableHandle, jdbcClient.isTopNGuaranteed(session), precalculateStatisticsForPushdown));
     }
