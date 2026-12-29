@@ -2,7 +2,7 @@
 
 首期由 Trino coordinator 在两个时点选计划。初始规划先用 Managed Statistics（托管统计）和 connector 原生统计估计表扫描，再用 History-Based Optimization（HBO）纠正可匹配的局部计划估计。执行期间，Adaptive Query Planning（AQP）利用当前查询的阶段输出，在原生规则允许的范围内改善剩余工作。查询终结后，完整且可归属的执行观测成为下一次规划的历史。
 
-本方案用于长期维护的 Trino fork，从 485 起支持。源码基线为本地 Trino `master` 的 `dbe38e991110`（`485-SNAPSHOT`）和 Presto `master` 的 `169a354a10c1`。文中链接标明可以复用的上游行为。独立统计库、Trino 的 HBO 接入和两阶段业务评分属于首期新增设计。需求及验收口径见 [requirements.md](requirements.md)。
+本方案用于长期维护的 Trino fork，从 485 起支持。原生对照的源码基线为本地 Trino `master` 的 `dbe38e991110`（`485-SNAPSHOT`）和 Presto `master` 的 `169a354a10c1`。MySQL 托管统计专项设计另按本地 Trino `develop` 的 `0c5476a17b95` 复核，原生对照保持原版。独立统计库、Trino 的 HBO 接入和两阶段业务评分属于首期新增设计。需求及验收口径见 [requirements.md](requirements.md)。
 
 ## 1. 已定案的架构边界
 
@@ -12,36 +12,68 @@
 | 管理员维护的测试权限映射 | 在 TPC-DS 隔离环境，将受控测试身份映射到集群、租户、有效数据权限范围及映射版本。发布、读取、缓存和历史匹配均使用此范围。真实生产策略的接入和核验属于试点前置工作。 |
 | AQP 保守模式 | 保留原生重规划时机、规则开关、语义条件及性能门槛。原生规则给出合格候选后，项目评分可以接受或否决。未达原生门槛时不能主动触发。运行时动作限于交换分区 Join 两侧和调整分区数。 |
 
-**交付范围。** 首期业务路径为 `retry_policy=TASK` 的 `SELECT`。HBO/AQP 覆盖 Hive、Iceberg、MySQL、MariaDB、PostgreSQL 及其跨 catalog 查询。托管采集覆盖 Hive、Iceberg、MySQL、PostgreSQL。MariaDB 使用原生表统计。维护身份可单独执行 `ANALYZE`。首期在隔离 TPC-DS 中验证，二期再扩展 `QUERY`、`NONE` 和写入语句。Presto 提供 HBO 行为参考，历史由 Trino 独立产生和使用。
+**交付范围。** 首期业务路径为 `retry_policy=TASK` 的 `SELECT`。HBO/AQP 覆盖 Hive、Iceberg、MySQL、MariaDB、PostgreSQL 及其跨 catalog 查询。托管采集覆盖 Hive、Iceberg、MySQL、PostgreSQL。MariaDB 使用原生表统计。维护入口按 connector 确定，MySQL 以 [D13–D26](../phase1/decisions.md#sep-decisions) 为准。首期在隔离 TPC-DS 中验证，二期再扩展 `QUERY`、`NONE` 和写入语句。Presto 提供 HBO 行为参考，历史由 Trino 独立产生和使用。
 
 ## 2. 组件与查询生命周期
 
 | 时点 | 执行者与输入 | 输出与使用方 |
 | --- | --- | --- |
-| 表统计维护 | 维护身份发起 `ANALYZE`。connector 确认实际表、列、分区或快照，Trino 执行统计聚合。 | coordinator 向统计库发布一份完整版本。下一条适用查询可读取它。 |
-| 基础扫描估计 | connector 返回当前关系的原生统计和范围。coordinator 读取适用的托管记录、覆盖资格和权限映射。 | 按方案 4 生成有效表统计，交给 Trino 的扫描估计规则。 |
+| 表统计维护 | MySQL 维护者发起 `ALTER TABLE … EXECUTE collect_statistics`，connector 核实源端与原始关系，Trino 规划统计聚合 | 原事务成功后由 coordinator 发布完整版本，当前有效批次供下一条合格查询读取 |
+| 对象变更 | 执行受管 DDL 前锁定并持久化对象换代，释放统计库锁后调用 connector | 旧批次无法恢复，结果不确定时保持隔离 |
+| 基础扫描估计 | connector 返回当前关系的原生统计和范围。coordinator 读取适用的托管记录、覆盖资格和权限映射。 | 阶段 1 按方案 1 补缺，阶段 2 再验证方案 4，交给 Trino 的扫描估计规则。 |
 | 初始计划选择 | 规划器为可识别的过滤、投影、Join、聚合等局部生成标识，批量预取 HBO 历史。 | 合格历史修正局部估计，已有 Join 枚举与分布规则使用修正值及业务评分选择候选。 |
 | TASK 阶段就绪 | 调度器收集本次查询已接受的分区输出。coordinator 区分完成值、实测下界和进度外推。 | 在原生时机比较保持当前计划与允许的 AQP 动作，只改仍可重规划的工作。 |
 | 查询终结 | 关联实际执行的计划版本、成功任务尝试、阶段完成原因和算子观测。 | 合格局部样本异步发布到 HBO 历史。动作及其实际代价进入抽样诊断。 |
 
 例如，首次执行的 SQL 将 Iceberg 事实表与经过过滤的 MySQL 维表连接。MySQL 列统计可在首个任务启动前改善过滤估计。另一条 SQL 对同一局部过滤已有实测时，HBO 可进一步纠正其输出行数。若本次执行已经产出的数据量足以推翻历史，AQP 在下一次合法时点重新判断剩余 Join。是否翻转还取决于另一侧大小和原生门槛。三种证据分别对应基础扫描、等价局部工作和本次运行。
 
+<a id="storage-boundary"></a>
+
 ## 3. PostgreSQL 记录与权限边界
 
-独立统计库按用途保存四类记录。coordinator 在规划预算内批量预取本查询所需的数据，并固定所用版本。后续成本枚举读取查询内映射。TASK 重规划使用已固定的规划上下文和本次反馈。业务查询不为补齐数据同步扫描源表，也不在每次比较候选时往返统计库。
+独立统计库按用途区分五类记录。阶段 1 只部署受管对象和当前采集版本所需的存储。coordinator 在规划预算内批量预取本查询所需的数据，并固定所用版本。后续成本枚举读取查询内映射。TASK 重规划使用已固定的规划上下文和本次反馈。业务查询不为补齐数据同步扫描源表，也不在每次比较候选时往返统计库。
 
 | 记录 | 关键内容 | 可见性与失效 |
 | --- | --- | --- |
-| 托管采集版本 | 对象身份、数据范围、列与类型、权限范围、采集时点、指标口径、统计值 | 成功后原子发布，刷新失败保留上一份仍适用的版本。重试幂等，较早批次晚完成时不能覆盖更新版本。缓存到期触发重读，源端变化需复核或重新采集。 |
+| 受管对象 | 数据源绑定、对象标识、所属 catalog/schema、`objectEpoch`、状态、在办 DDL 标识 | 一个对象约束所有相关权限键。换代记录持久保留，禁止因清理旧值而重用代次 |
+| 托管采集版本 | 完整范围键、来源与对象代次、数据范围、列与类型、批次、采集时间、口径及统计值 | 同一键保留一个当前版。发布事务内先核实有效对象，再按采集开始时预留的代次条件写入。旧批次不得覆盖新版或复活已失效对象 |
 | 方案 4 覆盖资格 | 指定表和相关列统计组、适用范围、验证结论与版本 | 与统计值分别发布。表重建、权限变化、数据分布超出验证范围时撤销或复验。 |
 | HBO 历史条目 | 版本化局部计划摘要、输入规模、输出布局和实测规模、置信度、来源执行 | 查询结束且成功发布后供其他查询使用。相似样本替换旧样本，可配置的 TTL 从该键最近一次成功写入起算。[Presto 历史键的过期处理](../../../presto/redis-hbo-provider/src/main/java/com/facebook/presto/statistic/RedisPlanStatisticsProvider.java#L120) |
 | 抽样决策记录 | 查询与计划版本、统计来源、候选、证据类别、选择原因、最终结果及资源消耗 | 限验收和排障使用。诊断留存期独立于 HBO 的 TTL 和托管统计缓存期限，在生产试点前核实。 |
 
-共享检查同时覆盖**集群、租户和有效数据权限**。Trino 和数据源执行原有授权，管理员的实验映射只界定哪些统计可复用。映射应能表达不同测试身份看到的对象、行和列，包括行过滤、列掩码和源端身份代理。维护身份采集的范围必须与查询身份实际可见的范围匹配。映射缺失、版本不匹配或无法证明可见范围相同时，该查询沿用其权限下的原生路径。共享记录和缓存键遵循同一边界，原始 SQL 和过滤常量不进入共享历史。当前 JDBC 统计缓存按表句柄读取，托管结果在经过权限检查的层缓存。[JDBC 缓存键](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/CachingJdbcClient.java#L495)
+共享检查同时覆盖**集群、租户和有效数据权限**。Trino 和数据源执行原有授权，管理员的实验映射只界定哪些统计可复用。映射应记录不同测试身份的对象、行、列和固定来源范围，核验时同时检查实际策略。维护身份采集的范围必须与查询身份实际可见的范围匹配。映射缺失、版本不匹配或无法证明可见范围相同时，该查询沿用其权限下的原生路径。共享记录和缓存键遵循同一边界，原始 SQL 和过滤常量不进入共享历史。当前 JDBC 统计缓存按表句柄读取，托管结果在经过权限检查的层缓存。[JDBC 缓存键](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/CachingJdbcClient.java#L495) 阶段 1 限已验证的固定源端账号，拒绝代理、凭据覆盖、行过滤和列掩码。未来代理模式须按用户隔离。
 
 ## 4. Managed Statistics 的采集与选源
 
-维护入口采用 Trino 原生 `ANALYZE`，增加显式的托管采集目标。普通原生维护保留 connector 已有行为，使充分维护的原生统计可以独立充当基线。维护身份满足 Trino 的读取及目标表 `INSERT` 权限检查。复用现有扫描、聚合和统计回调，采集表行数、指定列的空值比例、去重值数、适用类型的值域及文本数据量。近似去重保留估计口径。[ANALYZE 授权](../../core/trino-main/src/main/java/io/trino/sql/analyzer/StatementAnalyzer.java#L964) · [采集计划](../../core/trino-main/src/main/java/io/trino/sql/planner/LogicalPlanner.java#L419) · [统计聚合](../../core/trino-main/src/main/java/io/trino/sql/planner/StatisticsAggregationPlanner.java#L130) · [connector 采集接口](../../core/trino-spi/src/main/java/io/trino/spi/connector/ConnectorMetadata.java#L762)
+以 [SEP 的公开能力和证据范围](../phase1/decisions.md#sep-evidence)校准各 connector 行为。下图为本项目在 [Trino 485-SNAPSHOT](../../pom.xml#L13) 上的设计。阶段 1 限 MySQL 普通表，其他数据源按阶段 2 逐项核实入口、授权和统计范围。
+
+```mermaid
+flowchart TB
+    W["W · collect_statistics"] --> G["Coordinator 与 catalog 均启用"]
+    G --> A["表过程授权、全列读取、INSERT 和维护资格"]
+    A --> B["固定来源、权限范围及完整对象绑定"]
+    B --> R["真实执行前绑定对象代次并预留批次"]
+    R --> C["实际 JDBC 连接核验、扫描与统计聚合"]
+    C --> H["Coordinator 暂存一份结果"]
+    H --> T["Trino 自动提交成功"]
+    T --> P["锁定有效对象并按代次发布"]
+    P --> DB[("独立 PostgreSQL")]
+    D["受管 DDL"] --> X["源端执行前持久化换代"]
+    X --> DB
+    X --> V["执行 DDL 并重新核实或隔离"]
+    V --> DB
+    Q["业务查询"] --> U["双开、权限和对象核验"]
+    U --> S["查询内固定快照"]
+    DB --> S
+    F["原生统计"] --> M["独立选源和关联指标校验"]
+    S --> M
+    M --> O["扫描估计与实际采用取证"]
+    Q -.->|不合格或超时| F
+```
+
+**配置与认证**　Coordinator 及各 MySQL catalog 在各自配置空间使用 `managed-statistics.enabled`，均默认关闭。catalog 控制过程注册，总开关控制协调端准入。任一关闭时该范围不访问统计库。Worker 只接收所需执行约束。D23 以最小可选 SPI 传递独立核实的来源、对象和连接约束，默认不支持。凭据、会话自报值、静态 catalog 名称或实例 UUID 均不能单独证明权限等价。
+
+**采集计划**　保留普通 `ANALYZE` 和 MySQL 服务端维护行为。MySQL 通过表过程取得可信描述，保留过程权限检查并追加全列 `SELECT`、Trino `INSERT` 和维护资格。复用 [Trino 统计聚合](../../core/trino-main/src/main/java/io/trino/sql/planner/StatisticsAggregationPlanner.java#L85)，以专用统计写目标暂存结果并适配 `metric_name / metric_value`。结果页不代表发布成功。实际执行位置按下推计划和源端 SQL 验证。其他表过程及 connector 不进入此路径。
 
 | connector | 采集与读取时必须匹配的范围 |
 | --- | --- |
@@ -49,9 +81,13 @@
 | Iceberg | 保留原生扩展统计，关联实际表身份、快照、列和谓词范围。当前查询和时间旅行查询分别匹配其读取的快照。[Iceberg 采集](../../plugin/trino-iceberg/src/main/java/io/trino/plugin/iceberg/IcebergMetadata.java#L3399) · [快照统计读取](../../plugin/trino-iceberg/src/main/java/io/trino/plugin/iceberg/TableStatisticsReader.java) |
 | MySQL、PostgreSQL | JDBC 先在 MySQL 验证，再用 PostgreSQL 验证复用。区分基础表、分区父表与实际读取范围。过滤、`LIMIT`、Join 下推后保留原生预计算统计的读取顺序，仅在能证明统计适用于下推关系时使用托管值。[JDBC 关系语义](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcTableHandle.java#L244) · [扫描估计入口](../../core/trino-main/src/main/java/io/trino/cost/TableScanStatsRule.java#L55) |
 
-**读写接入点。** 当前 Trino 通过 `MetadataManager` 将采集描述、开始和完成三步交给 connector。Hive、Iceberg 的原生目标继续走各自回调。新增的托管目标使用 connector 确认的扫描范围和指标，把聚合结果发布到独立库。MySQL、PostgreSQL 现有 JDBC 原生读取能力不能完成这条采集链路，需补托管目标的采集描述和结果发布。读取端在原始 `TableStatistics` 到扫描估计之间统一选源，规划器和 `SHOW STATS` 使用同一口径。抽样记录保留字段来源，用于追溯规划器显示的估计。[采集生命周期](../../core/trino-main/src/main/java/io/trino/metadata/MetadataManager.java#L1167) · [JDBC 原生统计读取](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/DefaultJdbcMetadata.java#L1517) · [规划器读取表统计](../../core/trino-main/src/main/java/io/trino/cost/CachingTableStatsProvider.java#L45) · [SHOW STATS 读取路径](../../core/trino-main/src/main/java/io/trino/sql/rewrite/ShowStatsRewrite.java#L151)
+**发布与故障**　普通计划分析不发号。真实执行仅允许独立自动提交，一次绑定管理员 `dataEpoch`、数据库 `objectEpoch` 和采集序列 `generation`。清理和原事务成功后，才可在有界执行器上发布。只以 `PUBLISHED` 或 `DUPLICATE` 放行未取消、未失败的语句。发布前取消不写库。发布中取消保留终态，按原测量复核。`UNKNOWN` 不盲重试，`SUPERSEDED` 不倒写，`INVALIDATED` 不换绑。D24 允许在进程内按条数和内存双重限额保留未确认测量最多 15 分钟，不延长在线预算，重启不自动重放。详见[发布契约](../phase1/design-v1.md#publication)。
 
-**方案 4 用于首期，方案 1 是对照组。** “原生已知”按当前范围的 connector 原始字段判定，合法的 `0` 为已知。两组都先检查对象、范围、权限和计量口径，再用同一份托管值补同一缺项。对已知冲突值，方案 1 始终保留原生值。方案 4 默认也保留原生值，仅允许经过验证的指定表及相关列统计组使用托管值。合并后检查行数、非空行数与去重值数是否相容。出现矛盾时，该指标组回到原生路径，未知项由 Trino 估计。
+**对象变化**　D20 在当前表和非循环序列外增加 `object_state`。Trino 支持的受管表、列、schema、动态 catalog 变更在源端执行前持久化失效，D21 要求该操作失败时阻止相关 DDL。确定完成后注销或按新代次绑定，结果不明隔离并在重启后复核。外部变化、透传变更和数据重载受管理员冻结换代约束。关闭期间零访问，重新启用前核实数据源及代次。旧值可异步清理，不能删除防止旧批次复活的依据。见[逐项 DDL 设计](../phase1/design-v1.md#m21)。
+
+**规划读取**　原生 [TableStatistics](../../core/trino-main/src/main/java/io/trino/metadata/MetadataManager.java#L560)、托管版本、实际值及策略分别记录。D5 在查询内固定合格结果或回退，重新解析对象不能沿用失效绑定。阶段 1 暂不引入 SEP 的跨查询缓存，先证明刷新后的首次独立查询可取得正确版本。[扫描规则](../../core/trino-main/src/main/java/io/trino/cost/TableScanStatsRule.java#L57)可优先使用预计算值，需追到下推前的实际采用节点。[SHOW STATS](../../core/trino-main/src/main/java/io/trino/sql/rewrite/ShowStatsRewrite.java#L154) 仅作交叉核对。
+
+**项目实验选源**　D17 保留 SEP 字段优先级未知的结论。D26 要求阶段 1 采用方案 1，阶段 2 另验方案 4。 “原生已知”按当前范围的 connector 原始字段判定，合法的 `0` 为已知。两组都先检查对象、范围、权限和计量口径，再用同一份托管值补同一缺项。对已知冲突值，方案 1 始终保留原生值。方案 4 默认也保留原生值，仅允许经过验证的指定表及相关列统计组使用托管值。合并后检查行数、非空行数与去重值数是否相容。出现矛盾时，该指标组回到原生路径，未知项由 Trino 估计。
 
 取得覆盖资格须在代表性校准查询上相对方案 1 重复配对测量，证明端到端净收益可重复，并满足退化和资源约束。冻结覆盖范围后，用独立留出集复验。首次 SQL 也可使用同一范围的资格。新表、失效资格和证据不足的情形沿用补缺规则。用 `SHOW STATS`、`EXPLAIN` 和实际执行分别验证统计可见、计划改变和查询收益。
 
@@ -139,7 +175,7 @@ TASK 调度期间保留每个逻辑分区最终被接受的成功 attempt，以�
 | 阶段 | 到阶段末能回答的问题 | 对照或产物 |
 | --- | --- | --- |
 | 0 · 原生基线 | 相同数据和配置下，原生计划、结果和耗时有多大波动？ | 可重放的 B、A 对照 |
-| 1 · MySQL 最小闭环 | 一条 `ANALYZE` 发布的统计，下一条业务查询真的用到了吗？ | 一张真实表、一个缺统计的列、采用来源及结果 |
+| 1 · MySQL 最小闭环 | 一次 `collect_statistics` 发布的统计，下一条业务查询真的用到了吗？ | 一张真实表、一个缺统计的列、采用来源及结果 |
 | 2 · 四源与方案 4 | 四个 connector 各自在哪个数据范围可以补缺？哪些已知值有证据支持覆盖？ | 各源的正反例、经验证的覆盖范围或保留原生的结论 |
 | 3 · HBO 历史写入 | 一条历史能否追溯到正确的计划、任务尝试和完整输出？ | 可回读的历史样本，业务查询继续使用阶段 2 选定的表统计 |
 | 4 · HBO 初始估计 | 历史修正本身对下一条查询的估计、计划和耗时有什么影响？ | 固定表统计、关闭 AQP 的 H/B 对照 |
@@ -164,13 +200,15 @@ TASK 调度期间保留每个逻辑分区最终被接受的成功 attempt，以�
 
 | 编号及交付 | 直接依赖 | 本次验证及通过条件 |
 | --- | --- | --- |
-| 1.1 统计对象与测试权限范围 | 0.1 | 用同一张表的两个受控身份验证管理员映射。同租户且有效范围相同时能匹配。跨租户、行过滤或列掩码改变可见数据、源端代理范围不明、映射过期时，均拒用原记录。检查读取和缓存使用同一范围。 |
+| 1.1 统计对象与测试权限范围 | 0.1 | 用同一张表的两个受控身份验证管理员映射。同租户且有效范围相同时能匹配。跨租户、行过滤或列掩码改变可见数据、身份代理或源端身份不明、映射过期时，均拒用原记录。检查读取和缓存使用同一范围。 |
 | 1.2 PostgreSQL 发布一份表行数<a id="step-1-2"></a> | 1.1 | 对独立统计库写入一份已知行数并回读版本。分别重试、注入发布失败、让旧采集晚完成。读者始终看到最新一份完整且适用的发布。此时只建托管统计所需记录。 |
-| 1.3 MySQL 托管 `ANALYZE` 采表行数 | 1.2 | 在真实普通表上用维护身份采一次，发布值与同一数据上的 `COUNT(*)` 一致。撤去所需读取或 `INSERT` 权限后采集失败，已有版本仍可验证。 |
-| 1.4 在扫描估计中接入方案 1 | 1.3 | 只对表行数验证读取、权限和来源。用受控缺项证明可补值，用原生已知值和合法的零证明保留原生。统计库超时或范围不符时，查询按原生路径完成。按[读取保护验收](../phase1/acceptance.md#planning-reads)验证查询级截止时间、连接管理、取消与回收，记录规划开销。 |
-| 1.5 增加一个过滤列的去重值数 | 1.4 | 在原生确实缺该指标的 MySQL 列上显式采集。下一条独立查询经 `SHOW STATS`、`EXPLAIN` 和执行结果验证补缺、扫描估计和正确性。近似去重按其估计口径核对。 |
+| 1.3 MySQL 托管表过程采集行数 | 1.1、1.2 | 第一验收点完成双开关、固定身份、对象生命周期及并发保护。第二验收点用 `experimental_mode => 'ROW_COUNT'` 在真实表采集，核对独立 `COUNT(*)`、撤权、事务、取消及资源释放 |
+| 1.4 在扫描估计中接入方案 1 | 1.3 | 复核 SEP 选源证据，以 D26 项目策略只对表行数验证读取、权限和来源。用受控缺项证明可补值，用原生已知值和合法的零证明保留原生。统计库超时或范围不符时，查询按原生路径完成。按[读取保护验收](../phase1/acceptance.md#planning-reads)验证查询级截止时间、连接管理、取消与回收，记录规划开销。 |
+| 1.5 增加一个过滤列的去重值数 | 1.4 | 在原生确实缺该指标的 MySQL 列上显式执行 `ROW_COUNT_NDV`，用 `columns` 指定单列。与行数同版替换，重新只采行数不保留旧列组。下一条独立查询经 `SHOW STATS`、`EXPLAIN` 和执行结果验证补缺、扫描估计和正确性。近似去重按其估计口径核对。 |
 
 <a id="phase-1-gate"></a>
+
+**交付组织**　原 1.1 和 1.2 验收继续有效。P1-01、P1-02 对原模块的迭代纳入 1.3 第一验收点，P1-03 负责集成。两个验收点之间由 P1-00 复核、负责人确认，维持五步、22 模块及独立终验。[实施与交接](../phase1/implementation.md#iteration)列出交付边界。
 
 **阶段通过条件。** 维护身份能发布，业务身份在适用范围内能读到，不同权限的业务身份不能复用。MySQL 原生可能已提供表行数，因此行数用来证明采集发布，缺失的列指标用来证明托管统计进入业务规划。优化器保留原计划的样本也记录其来源和估计。[MySQL 原生缺统计测试](../../plugin/trino-mysql/src/test/java/io/trino/plugin/mysql/TestMySqlTableStatisticsMySql8Histograms.java#L88) · [Trino 扫描估计测试](../../core/trino-main/src/test/java/io/trino/cost/TestTableScanStatsRule.java)
 
@@ -188,6 +226,10 @@ TASK 调度期间保留每个逻辑分区最终被接受的成功 attempt，以�
 | 2.6 Iceberg 适配 | 2.1、2.2、2.3 | 先验当前快照，再切换快照并回读历史快照。证明确实命中对应版本，快照、列或谓词范围不符时回退。 |
 | 2.7 方案 4 按表和列统计组尝试覆盖 | 1.5 | 仅在隔离校准实验给指定范围试用候选覆盖，保留原始字段、来源和资格版本。固定 B 组规划与执行开关，用相同统计与方案 1 配对，只改变覆盖已知值的资格。故意制造关联指标矛盾，验证整组回退。覆盖资格与表统计共享读取预算，模拟资格读取超时，核对只补缺且不追加等待。 |
 | 2.8 发布或撤销覆盖资格 | 2.7 | 仅对第 4 节要求的可重复净收益且满足退化、资源约束的范围发布资格。用一条新的适用 SQL 验命中，再验证表重建、权限变化及分布越界后的撤销。普通业务查询只能读取已发布的资格。 |
+
+<a id="mysql-public"></a>
+
+**MySQL 正式开放条件**　2.1–2.3 完成后复核多列、全列、部分刷新、空值、类型、成本及兼容性。对照[目标 SQL](requirements.md#managed-statistics)验证无参数采集整表及全部列、`columns` 只采指定列组。确认迁移和回退方式后移除 `experimental_mode`，再开放正式默认语义。阶段 1 的整版替换适用于项目实验，SEP 未指定列的继承语义仍需取证。
 
 **进入 HBO 的条件。** 四类托管数据源分别通过采集、发布、业务读取、刷新失败、权限隔离和范围回退。保留“当前原生、充分维护的原生、方案 1、方案 4”四种可重放的统计条件，分别记录采集与刷新成本。若某范围的覆盖收益落在自然波动内，实验结论就是继续原生优先，方案 4 在该范围仍可补缺。阶段完成看选源是否正确和证据是否齐全，不要求四个源各自产生一条覆盖资格。[PostgreSQL 分区表用例](../../plugin/trino-postgresql/src/test/java/io/trino/plugin/postgresql/TestPostgreSqlTableStatistics.java#L178) · [Hive 缺分区统计用例](../../plugin/trino-hive/src/test/java/io/trino/plugin/hive/TestShowStats.java#L715) · [Iceberg 快照统计读取](../../plugin/trino-iceberg/src/main/java/io/trino/plugin/iceberg/TableStatisticsReader.java)
 

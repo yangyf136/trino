@@ -4,7 +4,7 @@
 
 Managed Statistics（托管统计）为初始规划提供在目标表上预先采集的行数和列统计。即使业务 SQL、模板和局部计划都没有执行历史，规划器也能使用已发布且适用的统计。托管统计、历史节点输出和本次阶段反馈分别按各自的数据范围和时点使用。
 
-本文保留原始 28 项需求编号。**已确认**表示项目负责人明确指定，**沿用开源**表示已有源码实现可供对齐，**采纳建议**表示本项目确定的补充要求。同一项可以有多个来源。核对基线为本地 Presto `master` 的 `169a354a10c1` 和 Trino `master` 的 `dbe38e991110`（`485-SNAPSHOT`）。这些提交用于追溯行为，性能收益仍须实测。
+本文保留原始 28 项需求编号。**已确认**表示项目负责人明确指定，**沿用开源**表示已有源码实现可供对齐，**采纳建议**表示本项目确定的补充要求。同一项可以有多个来源。核对基线为本地 Presto `master` 的 `169a354a10c1` 和 Trino `master` 的 `dbe38e991110`（`485-SNAPSHOT`）。这些提交用于追溯原生行为。2026-12-29 的 MySQL 托管统计专项调整按本地 `develop` 的 `0c5476a17b95` 复核，性能收益仍须实测。
 
 ## 项目目标与交付范围
 
@@ -16,7 +16,7 @@ Managed Statistics（托管统计）为初始规划提供在目标表上预先�
 | 4. 优化目标 | 使用一组全局可配置权重，交互查询与批任务首期共用配置、分组看结果。权重同时参与初始候选选择和执行中是否采用已有 AQP 动作的判断。评分与资源约束见下文。 | 已确认用途；全局配置沿用开源；评分细则采纳建议 |
 | 5. 工作负载 | 首期用 TPC-DS 数据和 SQL 验证基础能力，之后用真实工作负载试点。真实 SQL、典型耗时、并发和频率在试点前补齐。 | 已确认 |
 | 6. 执行模式 | 首期支持 `retry_policy=TASK` 下的初始规划和 AQP。为二期扩展到 `QUERY`、`NONE` 保留空间，具体运行时行为在二期定义。 | 已确认 |
-| 7. 语句类型 | 首期业务查询覆盖 `SELECT`。托管统计由维护身份单独执行 `ANALYZE` 采集。业务写入语句及其副作用、重试和重规划边界留待二期确定。 | 已确认 |
+| 7. 语句类型 | 首期业务查询覆盖 `SELECT`。维护身份按 connector 单独发起托管采集，MySQL 使用 `ALTER TABLE … EXECUTE collect_statistics`。业务写入语句及其副作用、重试和重规划边界留待二期确定。 | 已确认 |
 | 8. 数据源 | HBO/AQP 首期纳入 Hive、Iceberg、MySQL、MariaDB、PostgreSQL，包含真实跨 catalog 查询。首期托管统计覆盖其中的 Hive、Iceberg、MySQL、PostgreSQL。Hudi、DuckDB 在核对版本中向 Trino 返回空表统计，移出首期。已纳入的 connector 中个别表缺统计时，按局部计划判断。 | 已确认准入条件与托管统计范围；源码核定原生能力；验收矩阵采纳建议 |
 | 9. 可改变的决策 | 执行前允许历史规模估计影响 Trino 已有成本决策，例如多表 Join 顺序、广播或分区分布。执行中限定为两项原生动作：交换分区 Join 的构建侧与探测侧、调整分区数。 | 已确认分别对齐两阶段的开源能力 |
 | 10. 引擎边界 | 在 Trino 内独立采集、保存和使用 Trino 自己的历史。集成范围不含 Presto 通信、Presto 存量历史迁移或跨引擎共享。 | 已确认 |
@@ -36,9 +36,23 @@ Hudi 在此版本沿用 SPI 的空表统计实现，DuckDB 沿用基础 JDBC 的
 
 五种数据源的 **10 种异构两两组合**都要把 TPC-DS 表实际放在对应 catalog，执行跨源 `TASK + SELECT` 并核对结果。深入的收益对照分别选取湖仓与湖仓、湖仓与 JDBC、JDBC 与 JDBC 的代表组合。内置 TPC-DS connector 可用于可重复的规则实验，跨源验收使用实际 connector 的统计、读取和交换路径。
 
+<a id="managed-statistics"></a>
+
 ## Managed Statistics 首期需求（已确认）
 
-在 Trino fork 内实现按表、按列显式采集、持久化、刷新和读取托管统计的能力。行为参考 Starburst Enterprise（SEP），维护入口采用 Trino 的 `ANALYZE`，无需兼容 SEP 的 `collect_statistics` 命令。SEP 文档明确列出 MySQL、PostgreSQL 的托管统计能力；Hive、Iceberg 是本项目明确增加的支持范围。原生值和托管值冲突时采用下文的项目规则，官方资料中未找到可直接对齐的 SEP 字段级优先级。[SEP 托管统计](https://docs.starburst.io/latest/optimizer/managed-statistics.html) · [SEP connector 功能矩阵](https://docs.starburst.io/latest/connector/starburst-connectors.html)
+在 Trino fork 内实现按表、按列显式采集、持久化、刷新和读取托管统计。按目标 connector 对齐 Starburst Enterprise（SEP）有公开证据的 SQL、能力和行为边界。优先复用 Trino SPI、扫描、聚合和执行机制。记录产品版本、适用范围及差异理由，不推断未公开实现。MySQL 与 PostgreSQL 有 [SEP 功能矩阵](https://docs.starburst.io/latest/connector/starburst-connectors.html)依据，Hive、Iceberg 属于本项目扩展。阶段 1 的 [D13–D26](../phase1/decisions.md#sep-decisions) 已确认，具体证据与未决产品行为见[证据目录](../phase1/decisions.md#sep-evidence)。
+
+### MySQL 对外契约与实验边界
+
+[SEP 2026.6.x MySQL 文档](https://docs.starburst.io/latest/connector/mysql.html)定义两个正式用法。省略 `columns` 采集表及全部列，传入列名数组时采集表及指定列。正式能力须覆盖行数、NDV、空值比例、适用类型的范围和文本数据量，并验证多列刷新一致性。[公开指标](https://docs.starburst.io/latest/optimizer/managed-statistics.html)限定能力目标，算法、存储和冲突策略另行取证。
+
+```sql
+-- 正式能力目标，阶段 1 尚不开放
+ALTER TABLE mysql.phase0.item EXECUTE collect_statistics;
+ALTER TABLE mysql.phase0.item EXECUTE collect_statistics(columns => ARRAY['i_manager_id']);
+```
+
+阶段 1 仅在隔离实验中给同一过程增加临时参数 `experimental_mode`。1.3 仅接受 `'ROW_COUNT'` 且不带列，1.5 增加 `'ROW_COUNT_NDV'` 并要求指定一个已核实的整数列。未实现的调用、空数组、重复列、未知列及过滤请求在采集前拒绝。完成 2.1–2.3、全列与部分刷新验收后，按[正式开放条件](design-v1.md#mysql-public)移除临时参数。保留 Trino 普通 `ANALYZE`、MySQL 服务端 `ANALYZE TABLE` 和其他 JDBC connector 原有行为，不新增托管 `ANALYZE` 入口。
 
 ### 采集与适用范围
 
@@ -52,14 +66,19 @@ Hudi 在此版本沿用 SPI 的空表统计实现，DuckDB 沿用基础 JDBC 的
 | PostgreSQL | 在 MySQL 之后验证同一套采集、发布和选源规则。原生基线使用 PostgreSQL 维护后能被 connector 读取的统计；对分区表区分父表估计和查询实际读取的数据范围。[PostgreSQL 统计读取](../../plugin/trino-postgresql/src/main/java/io/trino/plugin/postgresql/PostgreSqlClient.java) |
 
 - **采集内容。** 支持表行数，以及指定列的空值比例、去重值数、适用类型的值域和文本列数据量。近似去重应标明为估计值。可只采 Join、过滤和聚合用到的关键列；业务查询只读取已发布结果，不同步扫描源表补统计。[Trino 统计聚合](../../core/trino-main/src/main/java/io/trino/sql/planner/StatisticsAggregationPlanner.java)
-- **权限与发布。** 使用满足 Trino `ANALYZE` 读权限及目标表 `INSERT` 权限检查的维护身份。成功采集后发布完整结果；刷新失败保留上一份结果，只有仍适用时才能继续使用。按同集群、同租户、相同有效数据权限约束统计读取和缓存复用，覆盖行过滤、列掩码或身份代理造成的可见性差异。[ANALYZE 权限检查](../../core/trino-main/src/main/java/io/trino/sql/analyzer/StatementAnalyzer.java) · [JDBC 统计缓存](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/CachingJdbcClient.java)
+- **启用范围**　Coordinator 和每个 MySQL catalog 分别配置 `managed-statistics.enabled`，均默认关闭。两处同时开启才进入托管核验。任一关闭时该范围走原生路径，托管库零连接、零语句。Worker 不持有统计库凭据。
+- **权限与身份**　维护者须通过表过程授权、全列 `SELECT`、Trino 目标表 `INSERT` 和管理员维护资格检查。限定同集群、同租户、同对象和等价有效数据权限。阶段 1 只允许独立核实的固定 MySQL 服务账号，核实实际执行连接。代理、凭据透传或覆盖、身份未知或不符、行过滤和列掩码均拒绝托管。读者无需维护权限。将来开放代理须按用户隔离。
+- **发布与确认**　只接受独立自动提交。采集完成先暂存，Trino 提交成功后再发布。只有确认本批次成功或同载荷幂等且语句未失败、未取消，才可报成功。未确认禁止盲重试。刷新失败仅允许继续使用仍适用的完整旧版。取消和断线不能证明数据库回滚。
+- **对象变化**　对受管对象的集群内 DDL，在源端变更前持久化失效，失败则拒绝该 DDL。旧任务迟到、同名重建、重启或改换实例均不得恢复旧统计。结果不明保持隔离。外部变更、数据重载和绕过标准 DDL 的透传操作继续受管理员冻结和换代控制。关闭期间不访问统计库，重新启用须复核来源及代次。统计库故障时业务查询仍按[读取保护](#planning-reads)回退。
 - **时效与使用边界。** 区分实际采集范围、采集时间、持久化结果、coordinator 缓存有效期和 HBO 历史 TTL；缓存重读不会重新采集源数据。过滤、`LIMIT` 或 Join 下推后，仅可采用对当前关系仍成立的统计，保留原生下推预估路径。表行数可为 HBO 的输入规模比较提供证据；文本列大小不能直接充当整表输入字节或实测网络流量。执行中仍依据本次阶段反馈判断 AQP 动作。[JDBC 表句柄](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcTableHandle.java) · [Trino 扫描估计](../../core/trino-main/src/main/java/io/trino/cost/TableScanStatsRule.java)
 
 ### 原生与托管统计的优先级
 
+SEP 公开资料说明同一 catalog 内各表可以采用不同采集方式，未证实字段冲突优先级、整表切换或未指定列继承规则。阶段 1 按 D26 采用项目方案 1，对照保存原生值、托管值、最终值、策略版本与采用原因。1.4 准入前复核证据，若改变业务语义须经负责人确认。方案 4 仍为阶段 2 起的独立项目实验，不代表 SEP 产品规则。
+
 “原生已知”以 connector 对当前数据范围返回的原始指标为准。合法的 `0` 是已知值，规划器为未知项推算出的数字仍属于估计。采用托管值前，须核对数据对象、范围、有效权限和指标口径；行数、去重值数与空值比例等关联指标还须彼此相容。无适用托管值时，保留原生已知项，其余交由 Trino 现有规则估计。
 
-| 同一指标的状态 | 方案 4 · 首期采用 | 方案 1 · 对照组 |
+| 同一指标的状态 | 方案 4 · 阶段 2 起验证局部覆盖 | 方案 1 · 阶段 1 实验及后续对照 |
 | --- | --- | --- |
 | 原生未知、托管值适用 | 用托管值补齐 | 采用完全相同的补缺规则与数据 |
 | 原生已知，与托管值冲突 | 默认使用原生值。仅在通过隔离验证的指定表及相关列统计组内，允许覆盖相应的原生已知值 | 始终使用原生已知值 |
