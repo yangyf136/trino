@@ -10,7 +10,9 @@
 
 仓库 `/Users/yangyf/Documents/Codex/trino`，分支 `feature/phase1-statistics-scope`。旧交付 `97573d417558` 相对本轮本地 `develop` 为 0 个独有提交、落后 23 个，已快进至 `7263aabe2246835693704815c8becdb20d0defd4`。起点、merge-base 和第 7.1 节一致，包含 `d0d3d47affdd`。准入时 `origin/develop` 为 `5eae56d3eba8`，落后本地两次文档相关提交。原 11 个 Java 文件从原合入到本轮起点无变化。
 
-T2 在干净的 `4fa80d9a07910a547b570d19032905ae728eb36d` 上执行。相对起点 7 个代码提交、34 个 Java 文件，新增 1,480 行、删除 139 行。文档另交。以下只读命令可核对候选尖端和实测树，最后一条应为空。
+T2 在干净的 `4fa80d9a07910a547b570d19032905ae728eb36d` 上执行。相对起点 7 个代码提交、34 个 Java 文件，新增 1,480 行、删除 139 行。《P1-01-验收摘要》记录的候选快照 `210b1d0f8cab27a419071392a7c1e992991e2b70` 比起点多 8 个提交，其中第 8 个提交只更新 7 份文档。本次补充[逐文件清单](../../P1-01.md#iteration)和验收申请，另作一次文档提交。
+
+请 P1-00 记录本次送审的完整分支 SHA，与申请消息核对。下列命令中，倒数第二条应只列出 `docs/` 下的 Markdown，最后一条应无差异。若尖端发生变化，请先复核新增提交，再判断原实测证据是否仍然适用。
 
 ```bash
 git status --short --branch
@@ -18,6 +20,7 @@ git rev-parse feature/phase1-statistics-scope
 git merge-base develop feature/phase1-statistics-scope
 git log --reverse --oneline 7263aabe2246..feature/phase1-statistics-scope
 git diff --stat 7263aabe2246 4fa80d9a0791
+git diff --name-only 4fa80d9a0791 feature/phase1-statistics-scope
 git diff --exit-code 4fa80d9a0791 feature/phase1-statistics-scope -- '*.java' '*/pom.xml' pom.xml
 ```
 
@@ -107,4 +110,10 @@ D16、D22、D23 的落点包含核心认证链和 JDBC 派生句柄。固定配�
 
 ## 8. 交付结论
 
-P1-01 本轮本地自验完成，待 P1-00 独立复核及负责人确认。尚未固定交付 SHA，未 rebase、合入、推送或启动 P1-02。确认后请以包含本交接记录的实际分支尖端为准，先复核第 2 节命令并重放第 3 节固定样例。
+P1-01 本轮本地自验完成，待 P1-00 独立复核及负责人确认。尚未固定交付 SHA，未 rebase、合入、推送或启动 P1-02。
+
+### 提请 P1-00 独立验收
+
+1. 按第 2 节确认送审范围，按[证据校验步骤](../../phase1/acceptance.md#p1-01-review-request)核对归档、T0 与两轮 T2。请单列 5 项既有跳过和基线同现的 3 项 JWK 错误，判断对本轮验收的影响。
+2. 复核 W/R 同范围共享和 X 拒用、权限撤回，以及实际 Worker 连接重试。保持原实例时 COUNT 为 2，换到同名同结构的另一实例时须拒绝并关闭连接。按[固定输入](#vectors)核对 4 组各 282 字节的 K V2，并核对旧对象换源拒用。
+3. 请给出通过或需整改的结论，列出待补证据与第 6 节后续联调的边界。待负责人确认后再固定交付 SHA 供 P1-02 接入。本次申请不包含集成、推送或下一步启动。

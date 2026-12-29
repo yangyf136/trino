@@ -73,7 +73,7 @@
 
 | 顺序与责任 | 范围及输入 | 输出及证据 | 当前状态 | 本轮实际提交 |
 | --- | --- | --- | --- | --- |
-| 1 · P1-01 | 在 `feature/phase1-statistics-scope` 迭代 M01–M03，新增 [M19](#p-m19) | 可信绑定、拒用结果、K 版本及样例、真实连接与回归。负责人确认交付后固定提交，暂不合入 | 待验收 | [代码至 `4fa80d9a0791`](../P1-01.md#iteration) |
+| 1 · P1-01 | 在 `feature/phase1-statistics-scope` 迭代 M01–M03，新增 [M19](#p-m19) | 可信绑定、拒用结果、K 版本及样例、真实连接与回归。负责人确认交付后固定提交，暂不合入 | 待验收 | [7 个代码提交、34 个 Java 文件](../P1-01.md#iteration) · [提请独立验收](acceptance.md#p1-01-review-request) |
 | 2 · P1-02 | 在 `feature/phase1-statistics-store` 接收上项提交，迭代 M04–M07，新增 [M20](#p-m20)、[M22](#p-m22) | 对象状态、同事务发布、读取复核、迁移回退与并发证据。单列相对 P1-01 的增量 | 待 P1-01 交付确认 | — |
 | 3 · P1-00 | 两项交付及验收均确认后统一报批 | 先 P1-01 后 P1-02，分别登记 `develop` 合入提交、CI 或授权及[联合回归](acceptance.md#iteration-check) | 待两项交付 | — |
 | 4 · P1-00 / P1-03 | 核实两项合入、复验及旧分支工作已保留 | 从最新 `develop` 重建 `feature/phase1-mysql-analyze`，记录旧尖端、新起点和空差异 | 待统一集成 | — |
@@ -95,7 +95,7 @@
 | 文档基线 · P1-00 | 已集成 | `feature/phase1-docs-baseline` · `d9cc3d25d317` | 原始 `ba9150705165`，恢复 `de89d841e17c` | [本地核验](acceptance.md#results)，远端 CI 获单次例外 | P1-00-01、恢复原历史及本地合入已批准 | `b7e30ef33426` | I04 已关闭，已清理合并后的临时分支 |
 | 1.1 · P1-01 | 已集成 | `feature/phase1-statistics-scope` · `9ed3a8c66a7c` | [5 次代码、2 次文档提交](implementation.md#p1-01-handoff)，截至 `97573d417558` | [P1-00 技术验收通过](acceptance.md#p1-01-review)。[本地 T2](acceptance.md#p1-01-tests) 504 通过、5 既有跳过，CI 按授权跳过 | [已确认正式交付](decisions.md#p1-01-delivery)，已批准本地合入并保留功能分支 | `d0d3d47affdd` | T03 验证真实回读，M08 补测装配，I03 留存关闭时零访问证据 |
 | 1.2 · P1-02 | 已集成 | `feature/phase1-statistics-store` · 重放基线 `0b8d849b7df4` | [5 次代码、4 次文档提交](../handover/phase1/P1-02.md#commits)，截至 `58a455619da3` | [T2](acceptance.md#p1-02-merge) 521 通过、5 既有跳过。T03 17 项通过，未执行远端 CI | [已批准交付及本地合入](decisions.md#p1-02-delivery)，保留功能分支 | [合入提交](acceptance.md#p1-02-merge) `368a4a0c39ac` | [P1-02-R01](acceptance.md#p1-02-r01) 已关闭，真实装配后补验 I03 |
-| 1.1 迭代 · P1-01 | 待验收 | `feature/phase1-statistics-scope` · `7263aabe2246` | [实测 `4fa80d9a0791`](../handover/phase1/P1-01-iteration.md)，待固定交付 SHA | [T2 586 通过、5 既有跳过，另有 3 个既有 JWK 错误](acceptance.md#p1-01-iteration)，未运行远端 CI | 待 P1-00 复核及负责人确认 | — | 确认后交 P1-02，暂不合入 |
+| 1.1 迭代 · P1-01 | 待验收 | `feature/phase1-statistics-scope` · `7263aabe2246` | [实测 `4fa80d9a0791`](../handover/phase1/P1-01-iteration.md)，摘要快照 `210b1d0f8cab`，送审补充仅涉及文档，待固定交付 SHA | [T2 586 通过、5 既有跳过，另有 3 个既有 JWK 错误](acceptance.md#p1-01-iteration)，未运行远端 CI | 待 P1-00 复核及负责人确认 | — | 确认后交 P1-02，暂不合入 |
 | 1.2 迭代 · P1-02 | 待上游交付 | `feature/phase1-statistics-store` · 起点待核 | — | [待验](acceptance.md#sep-tests) | — | — | 两项完成后统一报批合入 |
 | 1.3 · P1-03 | 原启动已批，待重建 | [旧分支记录](#p1-03-base) · 新起点待核 | — | [旧范围复核](acceptance.md#p1-03-entry)，[两轮 T2 待验](acceptance.md#sep-tests) | D11、[D25 更新](decisions.md#iteration-order) | — | [统一集成与准入核验](#delta) |
 | 1.4 · P1-04 | 未启动 | — | — | — | — | — | 先复核 D17 证据，按 D26 做项目选源。核对 1.3 合入及 [D12](decisions.md#d12-planning)，按[验收手册 3.5](acceptance.md#planning-reads)实测，参数待定 |
@@ -130,7 +130,7 @@
 | I04 | 文档交接 | 合入点已核验全部 10 个文件和 669 处阶段 1 本地链接。同步上游后三处行号漂移，本轮按符号复核 [C02](design-v1.md#c02)、[C03](design-v1.md#c03)、[R06](design-v1.md#r06) | 已关闭。总体设计与需求中的 18 处跨仓库引用仍需同级 Presto 源码 |
 | I05 | 容器测试 | 最初未找到 Docker socket。负责人启动服务后，经授权核验 Docker 29.10.1，并运行 MySQL 8.0.41 原生统计测试 | 已关闭，见 [T0-04](acceptance.md#prep-t0)。此容器未重建阶段 0 的 `item` 数据 |
 | I06 | 存储操作超时 | M07 首轮仅靠 JDBC 网络超时，持锁时读写超过 1 秒和 5 秒。P1-02 增加服务端语句时限及清理余量 | [D12 复测及 T2](acceptance.md#p1-02-results)在本机通过。本地问题已关闭，[查询保护原则](decisions.md#d12-planning)已确认，参数留待 1.4 实测 |
-| I07 | P1-01 身份与来源迭代 | [独立自验](acceptance.md#p1-01-iteration)已覆盖真实连接、两段代理、撤权及 TASK 换源拒绝。完整安全类有 3 个基线同现错误 | P1-00 复核。P1-03 补真实表过程的 T15、T16、T24、T27、T30 和关闭零访问证据 |
+| I07 | P1-01 身份与来源迭代 | [独立自验](acceptance.md#p1-01-iteration)已覆盖真实连接、两段代理、撤权及 TASK 换源拒绝。完整安全类有 3 个基线同现错误 | P1-00 比对 `auth-control` 与 `T2-security`，判定对验收的影响，根因待查。P1-03 补真实表过程的 T15、T16、T24、T27、T30 和关闭零访问证据 |
 | I08 | P1-02 失效和发布竞态 | 当前表删除后迟到 UPSERT 仍可能插入。需控制记录及原子检查 | P1-02 完成 M20、M22，P1-03 接入 M21，按 [T20](acceptance.md#ddl-races) 等复验，待验 |
 | I09 | P1-03 入口与事务 | 旧 D2 入口已替代。表过程的授权、两列输出、发号和 D11 回调需重新衔接 | P1-03 分两个验收点交付，按 T04–T06、T11–T14、T22–T26、T28–T30 验证 |
 | I10 | SEP 产品证据 | [SB-U01–U30](decisions.md#sep-unknown) 尚缺严格证据，未配置 SEP 实验环境 | P1-00 在 1.4 前复查选源、1.5 前复查部分列刷新。D26 项目实验已批准，不阻塞独立采集研发 |

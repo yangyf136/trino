@@ -356,7 +356,7 @@ B=TestManagedStatisticsScope,TestManagedStatisticsConfig
 
 #### 两项原分支改造
 
-**1.1 本轮记录**　[独立交接](../handover/phase1/P1-01-iteration.md)列明受信来源、K V2 及后续接入条件。起点 `7263aabe2246`，实测 `4fa80d9a0791`，[T2 与完整认证类分开取证](acceptance.md#p1-01-iteration)。待 P1-00 复核并由负责人确认，存储分支尚未接收。
+**1.1 本轮记录**　[独立交接](../handover/phase1/P1-01-iteration.md)列明受信来源、K V2 及后续接入条件。起点 `7263aabe2246`，实测 `4fa80d9a0791`，[T2 与完整认证类分开取证](acceptance.md#p1-01-iteration)。摘要快照 `210b1d0f8cab` 后仅补充送审文档。P1-00 先核对[逐文件清单](../P1-01.md#iteration)与送审分支尖端，再按[验收复核步骤](acceptance.md#p1-01-review-request)核验原始证据、K V2 与额外认证错误。待独立复核和负责人确认后记录交付 SHA，存储分支尚未接收。
 
 | 责任与工作单元 | 输入及操作 | 交给下一位的内容 |
 | --- | --- | --- |

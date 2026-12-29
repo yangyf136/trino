@@ -591,6 +591,18 @@ A=TestSession,TestQuerySessionSupplier,TestHttpRequestSessionContextFactory,Test
 
 **交接复核**　运行目录内的 `audit.py` 检查了 9 份 Markdown 的 1,844 处本地链接和 36 段 Bash 语法，核对 22 个模块的 225 对双向映射及 49 条依赖。M08 中的 N07 只保留停用记录。另核对两轮 TASK 重试日志、测试报告和 4 组 K V2 独立编码结果。
 
+<a id="p1-01-review-request"></a>
+
+**P1-00 送审复核**　2026-12-30《P1-01-验收摘要》的快照为 `210b1d0f8cab`。请按[交接第 2 节](../handover/phase1/P1-01-iteration.md)确认从实测代码到本次送审尖端只有文档变化，再对照[34 个 Java 文件](../P1-01.md#iteration)检查改动范围。原运行目录的 `SHA256SUMS` 已核对 321 份文件，含 190 份 XML。归档中有多轮重复用例，执行数按 `summary.json` 的轮次分别读取。请在仓库根目录复核，保留原日志与退出码。
+
+```bash
+run=target/p1-01/20261229T151655Z
+(cd "$run" && shasum -a 256 -c SHA256SUMS)
+python3 "$run/audit.py"
+```
+
+`audit.py` 同时读取当前文档与本机同级学习手册。上文 1,844 处链接和 36 段 Bash 属于原快照。送审复查记录保存在 `target/p1-01/20261229T234405Z-review/`。文档模块测试、归档校验和 `audit.py` 均退出 0，更新后共检查 1,889 处本地链接、37 段 Bash。本次只改文档，沿用原 Java 实测结果。请分别比较 `auth-control` 与 `T2-security` 的错误方法、`T0-baseline` 与两轮 T2 的跳过方法，记录差异及验收意见。
+
 **待验**　P1-02 实际签发并在事务内复核对象代次。P1-03 接入 M08/M21，取双开关、零库访问、DDL 和重新登记证据，再完成 M09–M11 表过程权限、采集与发布、取消清理和单批次重试。不能将这里的测试 catalog 替代[两轮联调](#sep-tests)。
 
 <a id="final"></a>
