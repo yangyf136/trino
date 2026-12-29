@@ -31,7 +31,7 @@ import static io.trino.spi.type.VarcharType.VARCHAR;
 import static java.util.Locale.ENGLISH;
 import static org.assertj.core.api.Assertions.assertThat;
 
-final class MetadataUtil
+public final class MetadataUtil
 {
     private MetadataUtil() {}
 

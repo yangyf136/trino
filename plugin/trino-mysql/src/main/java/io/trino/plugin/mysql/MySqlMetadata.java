@@ -24,6 +24,7 @@ import io.trino.plugin.jdbc.RemoteTableName;
 import io.trino.spi.TrinoException;
 import io.trino.spi.connector.ConnectorSession;
 import io.trino.spi.connector.ConnectorTableHandle;
+import io.trino.spi.connector.ManagedStatisticsBinding;
 import io.trino.spi.connector.ManagedStatisticsTarget;
 import io.trino.spi.connector.ManagedStatisticsTarget.ColumnBinding;
 
@@ -55,6 +56,43 @@ public final class MySqlMetadata
     @Override
     public Optional<ManagedStatisticsTarget> getManagedStatisticsTarget(ConnectorSession session, ConnectorTableHandle tableHandle)
     {
+        if (!isBaseTable(tableHandle)) {
+            return Optional.empty();
+        }
+        try (Connection connection = sourceClient.getConnection(session)) {
+            return describe(session, (JdbcTableHandle) tableHandle, connection);
+        }
+        catch (SQLException | TrinoException _) {
+            return Optional.empty();
+        }
+    }
+
+    @Override
+    public Optional<ManagedStatisticsBinding> getManagedStatisticsBinding(ConnectorSession session, ConnectorTableHandle tableHandle)
+    {
+        if (!isBaseTable(tableHandle) || sourceClient.statisticsVerifier().isEmpty()) {
+            return Optional.empty();
+        }
+        MySqlManagedStatisticsIdentityVerifier verifier = sourceClient.statisticsVerifier().orElseThrow();
+        JdbcTableHandle table = (JdbcTableHandle) tableHandle;
+        try (Connection connection = verifier.openVerifiedConnection(session, verifier.constraint())) {
+            return describe(session, table, connection).map(target -> {
+                // Pin the checked columns as well, so JDBC never repopulates them from a name-only cache.
+                List<JdbcColumnHandle> columns = target.columns().stream()
+                        .flatMap(column -> column.handle().stream())
+                        .map(JdbcColumnHandle.class::cast)
+                        .toList();
+                return new ManagedStatisticsBinding(target, verifier.source(), table.withRequiredSource(verifier.constraint(), columns));
+            });
+        }
+        catch (SQLException | TrinoException _) {
+            // An unavailable or changed source must not produce a handle for collection.
+            return Optional.empty();
+        }
+    }
+
+    private static boolean isBaseTable(ConnectorTableHandle tableHandle)
+    {
         // isSynthetic covers query relations, constraints, ordering and limits, but not
         // unknown dependencies, impersonation or synthetic column provenance.
         if (!(tableHandle instanceof JdbcTableHandle table) ||
@@ -63,56 +101,53 @@ public final class MySqlMetadata
                 table.getAuthorization().isPresent() ||
                 table.getNextSyntheticColumnId() != 0 ||
                 !table.getUpdateAssignments().isEmpty()) {
-            return Optional.empty();
+            return false;
         }
 
-        JdbcNamedRelationHandle relation = table.asPlainTable();
-        RemoteTableName remote = relation.getRemoteTableName();
-        if (remote.getCatalogName().isEmpty() || remote.getSchemaName().isPresent()) {
-            return Optional.empty();
-        }
-
-        try {
-            List<String> names = baseColumnNames(session, remote);
-            if (names.isEmpty()) {
-                return Optional.empty();
-            }
-            // JDBC may silently omit unsupported types. A partial schema cannot prove
-            // the full fingerprint or support a complete access-control check.
-            List<JdbcColumnHandle> original = sourceClient.getColumns(session, relation.getSchemaTableName(), remote);
-            if (!names.equals(original.stream().map(JdbcColumnHandle::getColumnName).toList())) {
-                return Optional.empty();
-            }
-            Map<String, JdbcColumnHandle> projected = new HashMap<>();
-            for (JdbcColumnHandle column : table.getColumns().orElse(original)) {
-                if (projected.put(column.getColumnName(), column) != null) {
-                    return Optional.empty();
-                }
-            }
-
-            ImmutableList.Builder<ColumnBinding> bindings = ImmutableList.builder();
-            for (JdbcColumnHandle column : original) {
-                // JdbcColumnHandle.equals compares names alone. Verify the actual type before binding.
-                JdbcColumnHandle current = projected.remove(column.getColumnName());
-                if (current != null && (!current.getColumnType().equals(column.getColumnType()) ||
-                        !current.getJdbcTypeHandle().equals(column.getJdbcTypeHandle()) ||
-                        !current.getTimeZone().equals(column.getTimeZone()))) {
-                    return Optional.empty();
-                }
-                bindings.add(new ColumnBinding(column.getColumnName(), column.getColumnType(), Optional.ofNullable(current)));
-            }
-            if (!projected.isEmpty()) {
-                return Optional.empty();
-            }
-            return Optional.of(new ManagedStatisticsTarget(relation.getSchemaTableName(), remote.getCatalogName(), remote.getSchemaName(), remote.getTableName(), bindings.build()));
-        }
-        catch (SQLException | TrinoException _) {
-            // A failed metadata lookup cannot establish eligibility. Native statistics remain available.
-            return Optional.empty();
-        }
+        RemoteTableName remote = table.asPlainTable().getRemoteTableName();
+        return remote.getCatalogName().isPresent() && remote.getSchemaName().isEmpty() && table.getRequiredSource().isEmpty();
     }
 
-    private List<String> baseColumnNames(ConnectorSession session, RemoteTableName remote)
+    private Optional<ManagedStatisticsTarget> describe(ConnectorSession session, JdbcTableHandle table, Connection connection)
+            throws SQLException
+    {
+        JdbcNamedRelationHandle relation = table.asPlainTable();
+        RemoteTableName remote = relation.getRemoteTableName();
+        List<String> names = baseColumnNames(connection, remote);
+        if (names.isEmpty()) {
+            return Optional.empty();
+        }
+        // JDBC may silently omit unsupported types. A partial schema cannot prove
+        // the full fingerprint or support a complete access-control check.
+        List<JdbcColumnHandle> original = sourceClient.readVerifiedColumns(session, connection, relation.getSchemaTableName(), remote);
+        if (!names.equals(original.stream().map(JdbcColumnHandle::getColumnName).toList())) {
+            return Optional.empty();
+        }
+        Map<String, JdbcColumnHandle> projected = new HashMap<>();
+        for (JdbcColumnHandle column : table.getColumns().orElse(original)) {
+            if (projected.put(column.getColumnName(), column) != null) {
+                return Optional.empty();
+            }
+        }
+
+        ImmutableList.Builder<ColumnBinding> bindings = ImmutableList.builder();
+        for (JdbcColumnHandle column : original) {
+            // JdbcColumnHandle.equals compares names alone. Verify the actual type before binding.
+            JdbcColumnHandle current = projected.remove(column.getColumnName());
+            if (current != null && (!current.getColumnType().equals(column.getColumnType()) ||
+                    !current.getJdbcTypeHandle().equals(column.getJdbcTypeHandle()) ||
+                    !current.getTimeZone().equals(column.getTimeZone()))) {
+                return Optional.empty();
+            }
+            bindings.add(new ColumnBinding(column.getColumnName(), column.getColumnType(), Optional.ofNullable(current)));
+        }
+        if (!projected.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(new ManagedStatisticsTarget(relation.getSchemaTableName(), remote.getCatalogName(), remote.getSchemaName(), remote.getTableName(), bindings.build()));
+    }
+
+    private static List<String> baseColumnNames(Connection connection, RemoteTableName remote)
             throws SQLException
     {
         // A named JDBC handle can also denote a view. MySQL exposes a single unnamed
@@ -127,8 +162,7 @@ public final class MySqlMetadata
                   AND t.table_type = 'BASE TABLE' AND p.partition_name IS NULL
                 ORDER BY c.ordinal_position
                 """;
-        try (Connection connection = sourceClient.getConnection(session);
-                PreparedStatement statement = connection.prepareStatement(sql)) {
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, remote.getCatalogName().orElseThrow());
             statement.setString(2, remote.getTableName());
             try (ResultSet result = statement.executeQuery()) {
