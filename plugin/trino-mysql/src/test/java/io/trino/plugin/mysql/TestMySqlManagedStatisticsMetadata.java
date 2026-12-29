@@ -80,6 +80,9 @@ import static io.trino.plugin.mysql.TestMySqlManagedStatisticsIdentityVerifier.v
 import static io.trino.server.security.TestingVerifiedAuthentication.verifiedAuthentication;
 import static io.trino.spi.type.DoubleType.DOUBLE;
 import static io.trino.spi.type.IntegerType.INTEGER;
+import static io.trino.testing.TestingAccessControlManager.TestingPrivilegeType.INSERT_TABLE;
+import static io.trino.testing.TestingAccessControlManager.TestingPrivilegeType.SELECT_COLUMN;
+import static io.trino.testing.TestingAccessControlManager.privilege;
 import static io.trino.testing.TestingConnectorSession.SESSION;
 import static io.trino.type.InternalTypeManager.TESTING_TYPE_MANAGER;
 import static java.time.ZoneOffset.UTC;
@@ -272,6 +275,20 @@ public class TestMySqlManagedStatisticsMetadata
             Files.writeString(file, json.replace("\"maintenance\":false", "\"maintenance\":true"));
             assertThat(resolve(runner, reader, ManagedStatisticsScope.load(config, clock), MAINTAIN)).isEqualTo(Denial.ACCESS_DENIED);
             assertThat(resolve(runner, reader, mapping, READ)).isEqualTo(key);
+
+            // Recheck the same writer after each privilege change, without changing the source.
+            for (var revoked : List.of(privilege("W", "scope_item", INSERT_TABLE), privilege("W", "scope_item.i_manager_id", SELECT_COLUMN))) {
+                runner.getAccessControl().deny(revoked);
+                try {
+                    assertThat(resolve(runner, writer, mapping, MAINTAIN)).isEqualTo(Denial.ACCESS_DENIED);
+                }
+                finally {
+                    runner.getAccessControl().reset();
+                }
+                assertThat(resolve(runner, writer, mapping, MAINTAIN)).isEqualTo(key);
+            }
+            Files.writeString(file, json.replace("\"maintenance\":true", "\"maintenance\":false"));
+            assertThat(resolve(runner, writer, ManagedStatisticsScope.load(config, clock), MAINTAIN)).isEqualTo(Denial.MAINTENANCE_DENIED);
 
             // Revoke before recreating the object. Identical DDL alone cannot detect this transition.
             Files.writeString(file, json.replace(rows, ""));
