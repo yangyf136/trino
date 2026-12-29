@@ -38,6 +38,7 @@ import io.trino.spi.connector.MemoryContext;
 import io.trino.spi.connector.SchemaTableName;
 import io.trino.spi.connector.SourcePage;
 import io.trino.spi.expression.Variable;
+import io.trino.spi.security.ConnectorIdentity;
 import io.trino.testing.TestingConnectorSession;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -117,6 +118,37 @@ public class TestMySqlManagedStatisticsIdentityVerifier
             assertThat(MySqlManagedStatisticsIdentityVerifier.create(jdbc.setConnectionUrl(server.getJdbcUrl() + suffix), config, trusted, source)).isEmpty();
         }
         assertThat(config.isAutoReconnect()).isTrue();
+    }
+
+    @Test
+    void testUnknownProviderCannotClaimFixedCredentials()
+            throws SQLException
+    {
+        StaticCredentialProvider dynamic = new StaticCredentialProvider(Optional.of(server.getUsername()), Optional.of(server.getPassword()))
+        {
+            @Override
+            public Optional<String> getConnectionUser(Optional<ConnectorIdentity> identity)
+            {
+                return identity.map(ConnectorIdentity::getUser).or(() -> super.getConnectionUser(identity));
+            }
+        };
+        assertThat(MySqlManagedStatisticsIdentityVerifier.create(
+                new BaseJdbcConfig().setConnectionUrl(server.getJdbcUrl()),
+                new MySqlConfig(),
+                new ExtraCredentialProvider(Optional.empty(), Optional.empty(), dynamic),
+                source)).isEmpty();
+    }
+
+    @Test
+    void testProtectedStatisticsRequireVerifiedConnection()
+    {
+        JdbcTableHandle protectedTable = scan();
+        MySqlClient unconfigured = client(Optional.empty());
+        assertThatThrownBy(() -> unconfigured.getTableStatistics(SESSION, protectedTable))
+                .isInstanceOf(TrinoException.class)
+                .hasRootCauseMessage("Managed statistics source verification unavailable");
+        assertThat(client.getTableStatistics(SESSION, protectedTable).getRowCount().isUnknown()).isFalse();
+        assertThat(unconfigured.getTableStatistics(SESSION, TABLE).getRowCount().isUnknown()).isFalse();
     }
 
     @Test

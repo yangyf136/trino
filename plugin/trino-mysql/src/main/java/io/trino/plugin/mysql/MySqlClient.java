@@ -1308,7 +1308,9 @@ public class MySqlClient
         checkArgument(table.isNamedRelation(), "Relation is not a table: %s", table);
 
         log.debug("Reading statistics for %s", table);
-        try (Connection connection = connectionFactory.openConnection(session);
+        try (Connection connection = table.getRequiredSource().isPresent()
+                ? openVerifiedConnection(session, table.getRequiredSource().orElseThrow())
+                : connectionFactory.openConnection(session);
                 Handle handle = Jdbi.open(connection)) {
             StatisticsDao statisticsDao = new StatisticsDao(handle);
 

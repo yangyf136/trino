@@ -42,12 +42,14 @@ public class ExtraCredentialProvider
     }
 
     // Inspect the configured capability, not the credentials supplied by one particular user.
-    public Optional<StaticCredentialProvider> fixedCredentials()
+    public final Optional<StaticCredentialProvider> fixedCredentials()
     {
-        if (userCredentialName.isPresent() || passwordCredentialName.isPresent() || !(delegate instanceof StaticCredentialProvider fixed)) {
+        // Subclasses can override credential resolution based on the session identity.
+        if (getClass() != ExtraCredentialProvider.class || delegate.getClass() != StaticCredentialProvider.class ||
+                userCredentialName.isPresent() || passwordCredentialName.isPresent()) {
             return Optional.empty();
         }
-        return Optional.of(fixed);
+        return Optional.of((StaticCredentialProvider) delegate);
     }
 
     @Override
