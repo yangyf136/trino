@@ -5581,6 +5581,7 @@ public abstract class AbstractTestEngineOnlyQueries
                 getSession().isClientTransactionSupport(),
                 getSession().getIdentity(),
                 getSession().getOriginalIdentity(),
+                Optional.empty(),
                 getSession().getSource(),
                 getSession().getCatalog(),
                 getSession().getSchema(),

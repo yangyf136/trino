@@ -40,6 +40,7 @@ import io.trino.server.protocol.QueryInfoUrlFactory;
 import io.trino.server.protocol.Slug;
 import io.trino.server.security.InternalPrincipal;
 import io.trino.server.security.ResourceSecurity;
+import io.trino.server.security.VerifiedAuthentication;
 import io.trino.spi.ErrorCode;
 import io.trino.spi.QueryId;
 import io.trino.spi.security.Identity;
@@ -193,7 +194,7 @@ public class QueuedStatementResource
 
         MultivaluedMap<String, String> headers = httpHeaders.getRequestHeaders();
 
-        SessionContext sessionContext = sessionContextFactory.createSessionContext(headers, remoteAddress, identity);
+        SessionContext sessionContext = sessionContextFactory.createSessionContext(headers, remoteAddress, identity, VerifiedAuthentication.fromRequest(servletRequest));
         Query query = new Query(statement, sessionContext, dispatchManager, queryInfoUrlFactory, tracer);
         queryManager.registerQuery(query);
 

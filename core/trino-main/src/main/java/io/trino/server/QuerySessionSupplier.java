@@ -102,6 +102,7 @@ public class QuerySessionSupplier
                 .setQuerySpan(querySpan)
                 .setIdentity(identity)
                 .setOriginalIdentity(originalIdentity)
+                .setDirectAuthentication(context.getDirectAuthentication())
                 .setPath(path)
                 .setSource(context.getSource())
                 .setRemoteUserAddress(context.getRemoteUserAddress())

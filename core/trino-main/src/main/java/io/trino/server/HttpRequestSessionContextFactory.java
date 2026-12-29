@@ -28,6 +28,7 @@ import io.trino.metadata.Metadata;
 import io.trino.security.AccessControl;
 import io.trino.server.protocol.PreparedStatementEncoder;
 import io.trino.server.protocol.spooling.QueryDataEncoder;
+import io.trino.server.security.VerifiedAuthentication;
 import io.trino.spi.security.AccessDeniedException;
 import io.trino.spi.security.GroupProvider;
 import io.trino.spi.security.Identity;
@@ -96,6 +97,15 @@ public class HttpRequestSessionContextFactory
             MultivaluedMap<String, String> headers,
             Optional<String> remoteAddress,
             Optional<Identity> authenticatedIdentity)
+    {
+        return createSessionContext(headers, remoteAddress, authenticatedIdentity, Optional.empty());
+    }
+
+    public SessionContext createSessionContext(
+            MultivaluedMap<String, String> headers,
+            Optional<String> remoteAddress,
+            Optional<Identity> authenticatedIdentity,
+            Optional<VerifiedAuthentication> authentication)
     {
         ProtocolHeaders protocolHeaders;
         try {
@@ -169,6 +179,7 @@ public class HttpRequestSessionContextFactory
                 schema,
                 path,
                 authenticatedIdentity,
+                authentication,
                 identity,
                 originalIdentity,
                 selectedRole,
