@@ -27,7 +27,7 @@
 
 ## 2　总体架构
 
-实线表示运行时调用或数据流，虚线表示输入约束或取证。只有 Coordinator 访问统计库。M19–M22 是 1.3 第一验收点的增量模块。执行依赖见[台账](progress.md#deps)，本图不表示研发顺序。
+实线表示运行时调用或数据流，虚线表示输入约束或取证。只有 Coordinator 访问统计库。[M19](#m19) 属于 1.1 迭代，[M20](#m20)、[M22](#m22) 属于 1.2 迭代。[M21](#m21) 由 1.3 接入真实 DDL。执行依赖见[台账](progress.md#deps)，本图不表示研发顺序。
 
 ```mermaid
 flowchart TB
@@ -110,12 +110,12 @@ flowchart TB
 
 ### 3.2　存储、并发与发布确认
 
-[D10](decisions.md#p1-02-start) 的单键当前版和非循环序列继续使用。[D20](decisions.md#d20) 另增独立对象控制记录。下表区分 1.2 既有字段、1.3 迁移和 1.5 计划。控制表、迁移与回退见 [M20](#m20)。
+[D10](decisions.md#p1-02-start) 的单键当前版和非循环序列继续使用。[D20](decisions.md#d20) 另增独立对象控制记录。下表区分 1.2 既有字段、1.2 迭代迁移和 1.5 计划。控制表、迁移与回退见 [M20](#m20)。
 
 | 字段 | PostgreSQL 类型与约束 | 用途 |
 | --- | --- | --- |
 | `scope_key` | `bytea PRIMARY KEY`，实验范围的受控短键 | 存放完整 K 的规范编码，精确匹配 |
-| `object_id`、`object_epoch` | 1.3 新增关联，其中代次为正整数 | 与 K 的对象及代次严格一致。允许按受管对象定位过期统计，避免解码所有权限键 |
+| `object_id`、`object_epoch` | 1.2 迭代新增关联，其中代次为正整数 | 与 K 的对象及代次严格一致。允许按受管对象定位过期统计，避免解码所有权限键 |
 | `generation`、`batch_id` | `bigint NOT NULL`、`text NOT NULL` | 开始时以 `nextval` 预留正代次。批次 ID 由无前导零的十进制代次、冒号和随机 UUID 构成。UUID 使用 8-4-4-4-12 位十六进制分组，版本 4、变体 2，校验时忽略十六进制字母大小写。重放须保留原 ID |
 | `collected_at`、`published_at` | `timestamptz NOT NULL` | 记录采集完成和发布时点，仅用代次排序 |
 | `row_count` | `bigint NOT NULL CHECK (row_count >= 0)` | 保留原始整数，构造 Trino 估计时再转浮点 |
@@ -166,6 +166,8 @@ flowchart TB
 每个模块的源码编号可跳到附录，测试编号可跳到拟增或拟改的测试方法。图内为建议实施路径。调用现有函数并不意味着要修改该函数。
 
 ### 4.1　步骤 1.1 · 统计对象与测试权限范围
+
+P1-01 在 `feature/phase1-statistics-scope` 扩展 M01–M03，新增 [M19](#m19)。先交付可信绑定、K 编码与固定样例，供 P1-02 在其原分支核对。
 
 <a id="m01"></a>
 
@@ -236,7 +238,35 @@ flowchart LR
 
 **验收**　按 W→R→异租户 X→R 次序访问，X 取不到 W 的版本。逐次改变集群、租户、行策略、列掩码、固定源端身份、来源、映射版本、数据代次、对象代次，分别断言拒用或不同键，且查库与缓存结论相同。
 
+<a id="m19"></a>
+
+#### M19　固定源端身份与真实连接核验
+
+[前置依赖与状态](progress.md#p-m19)　 · 　**源码**　[N02](#n02) [N03](#n03) [N08](#n08) [N14](#n14) [N15](#n15) [N16](#n16) [C05](#c05) [C21](#c21) [C22](#c22) [C23](#c23)　 · 　**测试**　[T01](#t01) [T02](#t02) [T13](#t13) [T15](#t15) [T16](#t16) [T23](#t23) [T24](#t24) [T27](#t27) [T30](#t30)
+
+```mermaid
+flowchart TB
+  A["认证、原始及当前身份"] --> B["检查代理、额外凭据与固定配置"]
+  B --> C["Coordinator 核实账号、角色、实例及完整原表"]
+  C --> D["SPI 可选可信绑定"]
+  D --> E["投影、下推、任务序列化和重试保留执行约束"]
+  E --> F["Worker 实际 JDBC 连接在执行 SQL 前核验"]
+  F --> G{"与绑定一致？"}
+  G -->|是| H["允许受保护扫描"]
+  G -->|否或未知| I["拒绝并回收连接，禁止发布"]
+```
+
+**P1-01 增量**　[QuerySessionSupplier](../../core/trino-main/src/main/java/io/trino/server/QuerySessionSupplier.java#L73) 在建立会话时区分认证、原始、当前身份。核查两段代理关系，不能只比较最后两个用户名。缺失可信认证证据不得用用户自报值补齐。MySQL 校验固定账号配置，若允许用户级凭据透传或配置了 [ExtraCredentialProvider](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/credential/ExtraCredentialProvider.java#L45) 的用户或密码覆盖，拒绝托管资格。即使额外用户名恰好相同也要拒绝。避免改变普通 JDBC 连接语义。
+
+**可信绑定**　D23 的拟议 `ConnectorMetadata.getManagedStatisticsBinding` 默认返回空。绑定包含原始 `ManagedStatisticsTarget`、经核实的固定身份及数据源版本、连接核验约束和托管采集所需的受保护描述。实际签名按最小契约实现，核对 tracing、类加载器和 Lakehouse 委托。核心不依赖 MySQL 类。原 `verifiedProxy` 字符串入参不能从清单或会话直接填入后视为可信。Coordinator 检查完整权限、角色及来源，只有同集群、租户、有效数据范围、原表和代次一致才共享。若还不能取得可信证据则拒绝维护，规划前拒用托管值。
+
+**执行连接**　沿 [DriverConnectionFactory.openConnection](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/DriverConnectionFactory.java#L56) 至 [JdbcPageSource](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcPageSource.java#L114) 追踪实际连接。用于对象核实及受保护采集的连接在执行前核验 `CURRENT_USER()`、`CURRENT_ROLE()`、`@@proxy_user` 及 `@@server_uuid`，`USER()` 仅辅助比对。角色与数据可见性还需真实策略校验。实例 UUID 结合受控来源版本，不能单独作为对象证明。参见 [MySQL 身份函数](https://dev.mysql.com/doc/refman/8.0/en/information-functions.html)、[代理账户](https://dev.mysql.com/doc/refman/8.0/en/proxy-users.html)、[实例标识](https://dev.mysql.com/doc/refman/8.0/en/replication-options.html)。
+
+**重试与拒绝**　[MySqlConfig](../../plugin/trino-mysql/src/main/java/io/trino/plugin/mysql/MySqlConfig.java#L25) 默认开启自动重连。托管路径关闭透明重连或在无法确保时拒绝准入，重建、复用和任务重试均复核实际连接。不能保持校验标识的优化须禁用该次下推或拒绝托管，禁止静默丢失约束。执行期发现身份不符不得继续访问错误身份的数据。第一验收点可用受控描述和真实连接验证，第二点要证明正式采集路径实际经过校验。
+
 ### 4.2　步骤 1.2 · 独立 PostgreSQL 发布与读取
+
+P1-02 在 `feature/phase1-statistics-store` 基于已确认的 P1-01 交付扩展 M04–M07，新增 [M20](#m20)、[M22](#m22)。两项改造分别验收后统一集成，真实 DDL 调用留给 M21。
 
 <a id="m04"></a>
 
@@ -254,7 +284,7 @@ flowchart LR
   D --> E["回读 Snapshot 和发布时间"]
 ```
 
-**交付**　按[存储契约](#publication)部署独立 schema 内的序列和行数表。由维护流程一次部署 DDL，业务查询不得建表或迁移。1.2 先用人工记录，测试无需启动 MySQL。 1.3 在已部署的 001 之上单独迁移，加入 [N18](#n18)，保留原有行数精度及版本排序。
+**交付**　按[存储契约](#publication)部署独立 schema 内的序列和行数表。由维护流程一次部署 DDL，业务查询不得建表或迁移。1.2 先用人工记录，测试无需启动 MySQL。1.2 迭代在已部署的 001 之上单独迁移，加入 [N18](#n18)，保留原有行数精度及版本排序。
 
 **实现**　复用根 POM 已管理的 PostgreSQL 驱动版本。业务 MySQL 连接与统计库连接分离，只有 coordinator 拿到统计库凭据。读写显式列名和参数绑定，凭据不得出现在日志或测试证据。
 
@@ -334,9 +364,61 @@ flowchart LR
 
 **验收**　混合正确键、旧映射键、未命中和损坏记录，只有完整且适用的值进入 M12。两次独立事务在刷新前后分别读取，不能观察到跨版本拼接。
 
+<a id="m20"></a>
+
+#### M20　对象控制表、代次与恢复
+
+[前置依赖与状态](progress.md#p-m20)　 · 　**源码**　[N03](#n03) [N05](#n05) [N17](#n17) [N18](#n18) [N19](#n19)　 · 　**测试**　[T03](#t03) [T17](#t17) [T18](#t18) [T19](#t19) [T20](#t20) [T21](#t21) [T27](#t27) [T28](#t28) [T29](#t29)
+
+```mermaid
+stateDiagram-v2
+  [*] --> ACTIVE: 核实来源并绑定新对象
+  ACTIVE --> INVALIDATING: DDL 前换代并保存操作标识
+  INVALIDATING --> INVALID: 确认删除
+  INVALIDATING --> ACTIVE: 核实变更结果后按新代次启用
+  INVALIDATING --> QUARANTINED: 源端结果不明
+  QUARANTINED --> ACTIVE: 恢复核实后绑定新代次
+  QUARANTINED --> INVALID: 确认对象已删除
+  INVALID --> ACTIVE: 同名重建后重新绑定
+```
+
+**P1-02 增量**　用独立迁移 `002-object-lifecycle.sql` 在 001 之上新增 `managed_stats.object_state`，扩展当前表关联。至少维护受管对象唯一标识、受控来源版本、可检索的 catalog/schema/表与精确远端分量、有效正代次、状态、当前操作标识。按作用范围建立唯一性和查询索引，避免对不透明 K 全表解码。所有指向同一受管对象的权限键共享控制记录。禁止按 W、R 逐人换代。冻结实验对象清单，DDL 期间禁止同一范围并发注册绕开控制。
+
+**状态协议**　只有 `ACTIVE` 且绑定一致可授予版本。持锁递增 `objectEpoch` 与写入 `INVALIDATING`、操作标识在同一短事务提交。多对象按稳定顺序锁定源和目标。完成操作必须比较原操作标识及代次，迟到通知不得重新激活更新状态。确认未发生源端变化时也按新代次重新核实，不恢复旧代次。结果不明或重启后遗留的在办记录一律隔离，核实源端终态及无在途操作后才可恢复，不能按超时自动放行。
+
+**迁移和回退**　停用并排空旧调用，保留备份和版本证据。按部署流程迁移，旧 K 只作隔离记录，禁止推测来源并回填有效代次。重新核实来源、映射与冻结窗口后，以新 K 重新采集。保留 D10 序列和当前表，过期统计按对象及代次分批清理，控制行或等价的不可复用代次依据须保留。失败时关闭托管，普通查询使用原生路径。恢复旧部署须隔离已失效记录，不允许旧写者与新控制协议并行。
+
+<a id="m22"></a>
+
+#### M22　对象失效与发布、批读及复核的并发保护
+
+[前置依赖与状态](progress.md#p-m22)　 · 　**源码**　[N03](#n03) [N06](#n06) [N17](#n17) [N19](#n19)　 · 　**测试**　[T03](#t03) [T17](#t17) [T20](#t20) [T21](#t21) [T26](#t26) [T28](#t28)
+
+```mermaid
+sequenceDiagram
+    participant A as 旧采集
+    participant D as Trino DDL
+    participant O as 对象控制行
+    participant S as 当前统计表
+    A->>O: 核实 epoch 7 并预留 generation 101
+    D->>O: 锁定并提交 epoch 8 失效状态
+    D->>D: 源端变更或同名重建
+    D->>O: 核实后按新版本绑定
+    A->>O: 发布事务锁定并核对原 epoch 7
+    O-->>A: INVALIDATED，禁止写入
+    O->>S: 新查询仅匹配当前有效对象及完整 K
+```
+
+**P1-02 增量**　仅删除统计记录不能保护 DDL。现有 [UPSERT](../../core/trino-main/src/main/java/io/trino/managedstats/PostgresManagedStatisticsStore.java#L54) 在主键缺失时允许插入。以下约束适用于首次发布、同批重放、清理后迟到写和普通刷新。
+
+1. 预留时先核对原对象、来源和版本，在短事务内绑定有效代次、K 与固定批次。不得把已解析的旧计划改绑到新对象。扫描过程中不占用控制锁。
+2. 发布时在同一 `READ COMMITTED` 事务先锁定对象控制行（如 `SELECT … FOR UPDATE`），按固定顺序核验完整关联、状态与代次，再进行 D10 条件 UPSERT、同代比较和提交。所有写者和失效者使用相互冲突的锁，[行锁语义](https://www.postgresql.org/docs/18/explicit-locking.html)须用真实并发验证。
+3. 若发布先提交，后续 DDL 使其不可再用。若失效先提交，旧任务不得插入或更新，即使当前行已清理。明确换代返回 `INVALIDATED`，无法核实的提交保持 `UNKNOWN`，禁止覆盖或补发。控制记录不存在时不得自动创建有效对象。
+4. 批读与新连接复核须在一致视图中联查有效对象和统计，区分不适用与零。提交回执丢失只按原测量复核，核验结果不推断过去是否曾生效。持锁、建连、写入和自动复核共用剩余预算。详见 [T20 时序](acceptance.md#ddl-races)。
+
 ### 4.3　步骤 1.3 · MySQL 表过程采集与对象保护
 
-先完成 [M08](#m08) 注册与开关基础和 [M19–M22](#m19) 的身份及对象保护。第一验收点经 P1-00 复核、负责人确认后，继续 M08 参数装配和 M09–M11。见[两个验收点](implementation.md#iteration)。
+P1-01、P1-02 的改造统一合入 `develop` 并复验后，从最新 `develop` 重建 `feature/phase1-mysql-analyze`。第一验收点完成 [M08](#m08) 注册与开关、[M21](#m21) 真实 DDL，联调已交付的 M19、M20、M22。经 P1-00 复核和负责人确认后，第二验收点完成 M08 参数装配和 M09–M11。见[分支交接与两个验收点](implementation.md#iteration)。
 
 <a id="m08"></a>
 
@@ -444,56 +526,6 @@ flowchart TB
 
 **验收**　空回调、多分组、错句柄、缺块、清理失败或原事务失败均不发布。重复完成只移交一次。回调已到但事务未提交时，其他读者只能看到 V1。原生目标回调次数和顺序与基线一致。用[发布与取消验收矩阵](acceptance.md#d11-tests)覆盖原事务成功至发布开始的间隔，以及统计库提交与客户端收到回执之间的间隔。
 
-<a id="m19"></a>
-
-#### M19　固定源端身份与真实连接核验
-
-[前置依赖与状态](progress.md#p-m19)　 · 　**源码**　[N02](#n02) [N03](#n03) [N08](#n08) [N14](#n14) [N15](#n15) [N16](#n16) [C05](#c05) [C21](#c21) [C22](#c22) [C23](#c23)　 · 　**测试**　[T01](#t01) [T02](#t02) [T13](#t13) [T15](#t15) [T16](#t16) [T23](#t23) [T24](#t24) [T27](#t27) [T30](#t30)
-
-```mermaid
-flowchart TB
-  A["认证、原始及当前身份"] --> B["检查代理、额外凭据与固定配置"]
-  B --> C["Coordinator 核实账号、角色、实例及完整原表"]
-  C --> D["SPI 可选可信绑定"]
-  D --> E["投影、下推、任务序列化和重试保留执行约束"]
-  E --> F["Worker 实际 JDBC 连接在执行 SQL 前核验"]
-  F --> G{"与绑定一致？"}
-  G -->|是| H["允许受保护扫描"]
-  G -->|否或未知| I["拒绝并回收连接，禁止发布"]
-```
-
-**P1-01 增量**　[QuerySessionSupplier](../../core/trino-main/src/main/java/io/trino/server/QuerySessionSupplier.java#L73) 在建立会话时区分认证、原始、当前身份。核查两段代理关系，不能只比较最后两个用户名。缺失可信认证证据不得用用户自报值补齐。MySQL 校验固定账号配置，若允许用户级凭据透传或配置了 [ExtraCredentialProvider](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/credential/ExtraCredentialProvider.java#L45) 的用户或密码覆盖，拒绝托管资格。即使额外用户名恰好相同也要拒绝。避免改变普通 JDBC 连接语义。
-
-**可信绑定**　D23 的拟议 `ConnectorMetadata.getManagedStatisticsBinding` 默认返回空。绑定包含原始 `ManagedStatisticsTarget`、经核实的固定身份及数据源版本、连接核验约束和托管采集所需的受保护描述。实际签名按最小契约实现，核对 tracing、类加载器和 Lakehouse 委托。核心不依赖 MySQL 类。原 `verifiedProxy` 字符串入参不能从清单或会话直接填入后视为可信。Coordinator 检查完整权限、角色及来源，只有同集群、租户、有效数据范围、原表和代次一致才共享。若还不能取得可信证据则拒绝维护，规划前拒用托管值。
-
-**执行连接**　沿 [DriverConnectionFactory.openConnection](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/DriverConnectionFactory.java#L56) 至 [JdbcPageSource](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcPageSource.java#L114) 追踪实际连接。用于对象核实及受保护采集的连接在执行前核验 `CURRENT_USER()`、`CURRENT_ROLE()`、`@@proxy_user` 及 `@@server_uuid`，`USER()` 仅辅助比对。角色与数据可见性还需真实策略校验。实例 UUID 结合受控来源版本，不能单独作为对象证明。参见 [MySQL 身份函数](https://dev.mysql.com/doc/refman/8.0/en/information-functions.html)、[代理账户](https://dev.mysql.com/doc/refman/8.0/en/proxy-users.html)、[实例标识](https://dev.mysql.com/doc/refman/8.0/en/replication-options.html)。
-
-**重试与拒绝**　[MySqlConfig](../../plugin/trino-mysql/src/main/java/io/trino/plugin/mysql/MySqlConfig.java#L25) 默认开启自动重连。托管路径关闭透明重连或在无法确保时拒绝准入，重建、复用和任务重试均复核实际连接。不能保持校验标识的优化须禁用该次下推或拒绝托管，禁止静默丢失约束。执行期发现身份不符不得继续访问错误身份的数据。第一验收点可用受控描述和真实连接验证，第二点要证明正式采集路径实际经过校验。
-
-<a id="m20"></a>
-
-#### M20　对象控制表、代次与恢复
-
-[前置依赖与状态](progress.md#p-m20)　 · 　**源码**　[N03](#n03) [N05](#n05) [N17](#n17) [N18](#n18) [N19](#n19)　 · 　**测试**　[T03](#t03) [T17](#t17) [T18](#t18) [T19](#t19) [T20](#t20) [T21](#t21) [T27](#t27) [T28](#t28) [T29](#t29)
-
-```mermaid
-stateDiagram-v2
-  [*] --> ACTIVE: 核实来源并绑定新对象
-  ACTIVE --> INVALIDATING: DDL 前换代并保存操作标识
-  INVALIDATING --> INVALID: 确认删除
-  INVALIDATING --> ACTIVE: 核实变更结果后按新代次启用
-  INVALIDATING --> QUARANTINED: 源端结果不明
-  QUARANTINED --> ACTIVE: 恢复核实后绑定新代次
-  QUARANTINED --> INVALID: 确认对象已删除
-  INVALID --> ACTIVE: 同名重建后重新绑定
-```
-
-**P1-02 增量**　用独立迁移 `002-object-lifecycle.sql` 在 001 之上新增 `managed_stats.object_state`，扩展当前表关联。至少维护受管对象唯一标识、受控来源版本、可检索的 catalog/schema/表与精确远端分量、有效正代次、状态、当前操作标识。按作用范围建立唯一性和查询索引，避免对不透明 K 全表解码。所有指向同一受管对象的权限键共享控制记录。禁止按 W、R 逐人换代。冻结实验对象清单，DDL 期间禁止同一范围并发注册绕开控制。
-
-**状态协议**　只有 `ACTIVE` 且绑定一致可授予版本。持锁递增 `objectEpoch` 与写入 `INVALIDATING`、操作标识在同一短事务提交。多对象按稳定顺序锁定源和目标。完成操作必须比较原操作标识及代次，迟到通知不得重新激活更新状态。确认未发生源端变化时也按新代次重新核实，不恢复旧代次。结果不明或重启后遗留的在办记录一律隔离，核实源端终态及无在途操作后才可恢复，不能按超时自动放行。
-
-**迁移和回退**　停用并排空旧调用，保留备份和版本证据。按部署流程迁移，旧 K 只作隔离记录，禁止推测来源并回填有效代次。重新核实来源、映射与冻结窗口后，以新 K 重新采集。保留 D10 序列和当前表，过期统计按对象及代次分批清理，控制行或等价的不可复用代次依据须保留。失败时关闭托管，普通查询使用原生路径。恢复旧部署须隔离已失效记录，不允许旧写者与新控制协议并行。
-
 <a id="m21"></a>
 
 #### M21　集群内 DDL 自动失效
@@ -527,34 +559,6 @@ flowchart TB
 | `ALTER CATALOG … SET PROPERTIES` | 当前不支持该 SQL。静态 catalog 的 [default 版本](../../core/trino-main/src/main/java/io/trino/connector/StaticCatalogManager.java#L112) 不能证明实例身份，切源须重新核验并换代 |
 
 **绕过路径**　[JDBC system.execute](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/procedure/ExecuteProcedure.java#L71) 的透传 SQL 不经过上述标准 DDL 路径。实验环境限制透传和未登记别名，或按外部变更先冻结、核验再人工换代。双开条件不满足时不访问控制表。重新启用前对受影响对象重新验证和换代，不能依旧配置直接恢复。
-
-<a id="m22"></a>
-
-#### M22　对象失效与发布、批读及复核的并发保护
-
-[前置依赖与状态](progress.md#p-m22)　 · 　**源码**　[N03](#n03) [N06](#n06) [N17](#n17) [N19](#n19)　 · 　**测试**　[T03](#t03) [T17](#t17) [T20](#t20) [T21](#t21) [T26](#t26) [T28](#t28)
-
-```mermaid
-sequenceDiagram
-    participant A as 旧采集
-    participant D as Trino DDL
-    participant O as 对象控制行
-    participant S as 当前统计表
-    A->>O: 核实 epoch 7 并预留 generation 101
-    D->>O: 锁定并提交 epoch 8 失效状态
-    D->>D: 源端变更或同名重建
-    D->>O: 核实后按新版本绑定
-    A->>O: 发布事务锁定并核对原 epoch 7
-    O-->>A: INVALIDATED，禁止写入
-    O->>S: 新查询仅匹配当前有效对象及完整 K
-```
-
-**P1-02 增量**　仅删除统计记录不能保护 DDL。现有 [UPSERT](../../core/trino-main/src/main/java/io/trino/managedstats/PostgresManagedStatisticsStore.java#L54) 在主键缺失时允许插入。以下约束适用于首次发布、同批重放、清理后迟到写和普通刷新。
-
-1. 预留时先核对原对象、来源和版本，在短事务内绑定有效代次、K 与固定批次。不得把已解析的旧计划改绑到新对象。扫描过程中不占用控制锁。
-2. 发布时在同一 `READ COMMITTED` 事务先锁定对象控制行（如 `SELECT … FOR UPDATE`），按固定顺序核验完整关联、状态与代次，再进行 D10 条件 UPSERT、同代比较和提交。所有写者和失效者使用相互冲突的锁，[行锁语义](https://www.postgresql.org/docs/18/explicit-locking.html)须用真实并发验证。
-3. 若发布先提交，后续 DDL 使其不可再用。若失效先提交，旧任务不得插入或更新，即使当前行已清理。明确换代返回 `INVALIDATED`，无法核实的提交保持 `UNKNOWN`，禁止覆盖或补发。控制记录不存在时不得自动创建有效对象。
-4. 批读与新连接复核须在一致视图中联查有效对象和统计，区分不适用与零。提交回执丢失只按原测量复核，核验结果不推断过去是否曾生效。持锁、建连、写入和自动复核共用剩余预算。详见 [T20 时序](acceptance.md#ddl-races)。
 
 ### 4.4　步骤 1.4 · 接入方案 1，先验证表行数
 
@@ -760,7 +764,7 @@ flowchart TB
 
 ### A.1　拟新增的源文件、类型与数据库对象
 
-步骤 1.1 已合入本地 `develop`（`d0d3d47affdd`）。文件、符号与提交见[代码清单](../P1-01.md)，M03 交给 M04、M07 的键契约见[交接文档](../handover/phase1/P1-01.md)。步骤 1.2 [已合入本地 `develop`](acceptance.md#p1-02-merge)，存储实现与 T03 见[逐文件清单](../P1-02.md)。1.3–1.5 列出规划路径和符号。`Target`、`K` 是正文的契约简称，分别对应 `ManagedStatisticsTarget`、`ScopeKey`。
+步骤 1.1 已合入本地 `develop`（`d0d3d47affdd`）。文件、符号与提交见[代码清单](../P1-01.md)，M03 交给 M04、M07 的键契约见[交接文档](../handover/phase1/P1-01.md)。步骤 1.2 [已合入本地 `develop`](acceptance.md#p1-02-merge)，存储实现与 T03 见[逐文件清单](../P1-02.md)。本轮 1.1、1.2 迭代及 1.3–1.5 列出规划路径和符号，按[增量台账](progress.md#delta)分开登记交付。`Target`、`K` 是正文的契约简称，分别对应 `ManagedStatisticsTarget`、`ScopeKey`。
 
 | 编号 | 拟新增位置 | 类、函数或对象 | 责任与核对要点 | 模块 · 测试 |
 | --- | --- | --- | --- | --- |
