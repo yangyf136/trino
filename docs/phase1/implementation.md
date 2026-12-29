@@ -28,8 +28,8 @@
 | `Q1`–`Q7` | 工程实施方案中提请负责人确认的议题（Question） | [工程实施决策](decisions.md#approved)保留原议题号，Q6、Q7 分别对应技术决策 D7、D8 |
 | `D1`–`D26` | 技术决策（Decision） | [决策编号速查](decisions.md#decision-index)列出每项取舍及其依据 |
 | `M01`–`M22` | 功能模块（Module） | [模块台账](progress.md#deps)按 M 编号关联直接依赖、设计、代码、测试与提交 |
-| `N01`–`N22` | 新增代码或数据库对象（New） | [附录 A.1](design-v1.md#n01)中的 N05 对应统计库建表脚本 |
-| `C01`–`C24` | 修改已有代码或配置（Change） | [附录 A.2](design-v1.md#c01)中的 C08 对应查询状态机的提交回调 |
+| `N01`–`N23` | 新增代码或数据库对象（New） | [附录 A.1](design-v1.md#n01)中的 N05 对应统计库建表脚本 |
+| `C01`–`C25` | 修改已有代码或配置（Change） | [附录 A.2](design-v1.md#c01)中的 C08 对应查询状态机的提交回调 |
 | `R01`–`R10` | 复用已有调用点（Reuse） | [附录 A.3](design-v1.md#r01)中的 R06 标出统计写入调用链，供核对与回归 |
 | `T0`–`T3` | 测试层次（Test），表示何时验证 | [测试层次](acceptance.md#test-levels)依次为改造前基线、模块定向测试、步骤集成回归、阶段独立验收 |
 | `T01`–`T30` | 测试组（Test），表示验证哪些行为 | [附录 A.4](design-v1.md#test-map)按组列出测试类、方法和断言。一个组可跨多个模块或步骤 |
@@ -355,6 +355,8 @@ B=TestManagedStatisticsScope,TestManagedStatisticsConfig
 **测试起点**　各分支按[前置回归范围](acceptance.md#p1-03-entry)在实际改造起点建立 T0，记录数据、W/R/X、源端身份、权限及冻结窗口。独立记录两项迭代和统一集成结果，不能抵扣 1.3 的两轮 T2。下表后缀只区分模块内工作单元。
 
 #### 两项原分支改造
+
+**1.1 本轮记录**　[独立交接](../handover/phase1/P1-01-iteration.md)列明受信来源、K V2 及后续接入条件。起点 `7263aabe2246`，实测 `4fa80d9a0791`，[T2 与完整认证类分开取证](acceptance.md#p1-01-iteration)。待 P1-00 复核并由负责人确认，存储分支尚未接收。
 
 | 责任与工作单元 | 输入及操作 | 交给下一位的内容 |
 | --- | --- | --- |

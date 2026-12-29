@@ -2,7 +2,7 @@
 
 [技术设计](design-v1.md) · [工程实施](implementation.md) · [研发进度](progress.md) · [技术决策](decisions.md) · **测试验收** · [编号规范](implementation.md#numbering)
 
-**当前结论**　负责人已确认步骤 1.1 正式交付。M01–M03 已通过 [P1-00 技术验收](#p1-01-review)并[合入本地 `develop`](#p1-01-merge)。步骤 1.2 [整改](#p1-02-r01)后已获 P1-00 批准交付并[合入本地 `develop`](#p1-02-merge)。[P1-00 前置复核](#p1-03-entry)通过，负责人已[确认 D11 并批准启动 1.3](decisions.md#p1-03-start)。[D13–D26](decisions.md#sep-decisions) 已确认。旧验收只覆盖当时范围。按 [D25 最新安排](decisions.md#iteration-order)，两项原分支改造分别验收后统一合入。迭代测试、[联合回归与重建核验](#iteration-check)、[1.3 两个验收点](#sep-tests)和阶段终验均未执行。阶段 0 的 S01–S09 归档与各步实测结果见[证据索引](#results)。
+**当前结论**　负责人已确认步骤 1.1 正式交付。M01–M03 已通过 [P1-00 技术验收](#p1-01-review)并[合入本地 `develop`](#p1-01-merge)。步骤 1.2 [整改](#p1-02-r01)后已获 P1-00 批准交付并[合入本地 `develop`](#p1-02-merge)。[P1-00 前置复核](#p1-03-entry)通过，负责人已[确认 D11 并批准启动 1.3](decisions.md#p1-03-start)。[D13–D26](decisions.md#sep-decisions) 已确认。旧验收只覆盖当时范围。按 [D25 最新安排](decisions.md#iteration-order)，两项原分支改造分别验收后统一合入。[1.1 迭代本地 T2](#p1-01-iteration) 已执行，待独立复核。1.2 迭代测试、[联合回归与重建核验](#iteration-check)、[1.3 两个验收点](#sep-tests)和阶段终验均未执行。阶段 0 的 S01–S09 归档与各步实测结果见[证据索引](#results)。
 
 **通过的关键证据**　从业务 `queryId` 能追到扫描节点实际使用的列去重值数（NDV）、统计来源和采集版本，并能与该身份的原生查询结果逐行核对。只有发布成功、`SHOW STATS` 有数或执行更快，均不足以判定通过。允许优化器保留原计划。
 
@@ -207,7 +207,7 @@ WHERE i_manager_id = 1;
 
 <a id="sep-tests"></a>
 
-#### 1.1、1.2 迭代验收与 1.3 两轮联调（均待执行）
+#### 1.1、1.2 迭代验收与 1.3 两轮联调
 
 [实施顺序](implementation.md#iteration)以实际责任和依赖为准。T11–T27 依次对应交接清单 SB-T01–SB-T17。T28–T30 覆盖重启、停用和执行约束传递。测试组只表示验证范围，各轮登记到具体方法、分支、运行号、环境及证据，禁止把未实现的部分计为通过。
 
@@ -295,7 +295,7 @@ WHERE i_manager_id = 1;
 | P1-PREP 原生基线 | `b7e30ef33426` | 474 通过、5 跳过、0 失败、0 错误 | [20261213T092856Z](#prep-t0)，不计作 1.1 功能验收 |
 | 1.1 M01–M03 | `9ed3a8c66a7c` → `e02c9f2d11a8`（实测）→ `d0d3d47affdd`（合入） | [P1-00 技术验收通过](#p1-01-review)，[负责人已确认正式交付](decisions.md#p1-01-delivery) | [本地 T2](#p1-01-tests) · [逐文件改动](../P1-01.md) · [合入核验](#p1-01-merge) |
 | 1.2 M04–M07 | `0b8d849b7df4` → `3d5385a8249b` → `58a455619da3` | [已集成，P1-02-R01 已关闭](#p1-02-merge)。T03 17 项通过，T2 共 521 通过、5 既有跳过、0 失败、0 错误 | [准入](#p1-02-tests) · [首轮](#p1-02-results) · [整改](#p1-02-r01) · [逐文件清单](../P1-02.md) |
-| 1.1 迭代 · M01–M03、M19 | — | 原分支改造与本轮验收未开始 | [P1-01 交接](implementation.md#prompt-p1-01) |
+| 1.1 迭代 · M01–M03、M19 | `7263aabe2246` → `4fa80d9a0791` | T2 586 通过、5 既有跳过，另跑安全类 3 个既有错误。待独立复核 | [本轮取证](#p1-01-iteration) · [交接](../handover/phase1/P1-01-iteration.md) |
 | 1.2 迭代 · M04–M07、M20、M22 | — | 待 1.1 增量交付确认 | [P1-02 交接](implementation.md#prompt-p1-02) |
 | 两项统一集成与分支重建 | — | 待两项独立交付，未执行合入、联合回归或重建 | [核验条件](#iteration-check) · [旧分支快照](progress.md#p1-03-base) |
 | 1.3 第一验收点 | 新起点待登记 | M08 基础、M21 及上游联调未执行 | [分工](implementation.md#iteration) · [待验场景](#sep-tests) |
@@ -541,6 +541,57 @@ C=TestPostgresManagedStatisticsStore
 **前置回归**　P1-00 在 `58a455619da3` 重跑[第 4.6 节七模块 T2 命令](#p1-02-results)。该提交与 `368a4a0c39ac` 仅差 7 份文档。MySQL 8.0.41、PostgreSQL 18.7、pgJDBC 42.7.15。退出码 0，7 个模块、19 类 526 项，521 通过、5 既有跳过、0 失败、0 错误。T01、T02、T03 分别为 6、16、17 项，均通过。持锁读写单次为 914 和 4,515 毫秒，满足 D12 存储预算。
 
 **证据与边界**　本机 `target/p1-00-review.Y040O3/` 的 `trees.txt`、`T2.log`、`T2.exit`、`summary.json` 记录版本、日志摘要及逐方法结果。与[合入轮次](#p1-02-merge)按类、方法、次数及状态对比一致。未执行远端 CI。这一轮只验证 M01–M07，不计作 1.3 的改前 T0、真实托管采集或关闭时零访问证据。
+
+<a id="p1-01-iteration"></a>
+
+### 4.10　P1-01 步骤 1.1 迭代 · 20261229T151655Z
+
+**本地 T2 通过，待 P1-00 复核。** 2026-12-29 至 12-30，`feature/phase1-statistics-scope` 从 `7263aabe2246` 到 `4fa80d9a0791`。T2 和额外的完整安全类分开记录。无远端 CI 或本次豁免。提交、方法、受控版本和未接通的路径见[本轮交接](../handover/phase1/P1-01-iteration.md)。
+
+**环境**　Trino 485-SNAPSHOT、Temurin 25.0.4、Maven 3.9.16、macOS 26.7.3 arm64、Docker 29.10.1。MySQL 8.0.41 镜像 `mysql@sha256:bf577825b52ab281d6281fb281eabbfdc73507eda8f2c2745790251533ef0306`，PostgreSQL 18.7 镜像 `postgres@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579`，PostgreSQL JDBC 42.7.15。仅使用隔离容器及测试表。
+
+**证据位置**　仓库本地 `target/p1-01/20261229T151655Z/`。`start.txt` 记录准入快照。下表每个名称对应 `.cmd`、`.meta`、`.log`、`.exit` 和本轮复制的 XML。`summary.json` 按类及用例记录计数、跳过、失败和摘要。`SHA256SUMS` 用于核对。目录为构建产物，清理 target 前需保留。旧验收见[第 4.2 节](#p1-01-tests)。
+
+| 轮次 | 退出码 | 证据与结论 |
+| --- | --- | --- |
+| `T0`、`T0-baseline` | 1、0 | 首次启动的 zsh 变量冲突造成模块列表为空。修正后 7 模块 19 类 526 项，521 通过、5 跳过。 |
+| `red` | 1 | 原始基线上四个预期失败。无可信认证、会话凭据覆盖、同名不同实例和失效代次仍可得到旧键。两项来源场景使用真实 MySQL，代次为受控输入。保留 `red.patch`。 |
+| `T1-spi`、`T1-jdbc` | 0、0 | 分别 17、156 项通过。早期 JDBC 与认证复跑有重叠，按各自命令、日志和类名归属，排除混入的其他 XML。 |
+| `T1-auth`、`T1-auth-recheck`、`auth-control` | 1、1、1 | 前两轮各 45 项中 42 通过、3 错误。串行复跑仍出现。用 `git archive 7263aabe2246` 提取的基线复跑安全类，26 项中同样 23 通过、3 错误。 |
+| `T1-auth-focus` | 0 | 26 项通过，包括直接认证链、会话复制、密码认证及真实查询会话。 |
+| `T1-mysql`、`T1-mysql-2`、`T1-mysql-3` | 1、0、0 | 初次测试使用未直接声明的 Jackson 依赖，依赖检查阻止 MySQL 测试。改用 JDBC 已有测试编解码器，后两轮 20、22 项通过。 |
+| `T1-key`、`T1-key-2`、`T1-resume` | 1、0、0 | 测试清单内账号宿主的百分号未转义，16 项及 T03 初始化报错。修正测试文本后两轮各 54 项通过。 |
+| `T1-guard-red`、`T1-guard` | 1、0 | 先复现提供器子类动态取凭据和受保护句柄用普通连接读统计，15 项中 2 项失败。修复后 44 项中 40 通过、4 既有跳过，见 `guard-red.patch`。 |
+| `T1-retry`、`T1-retry-2` | 0、0 | 分别 6、12 项通过。前者实际 TASK 重试成功，后者再覆盖换源拒绝、连接回收和撤权。 |
+| `T2`、`T2-verify` | 0、0 | 8 模块、32 类，每轮 591 项中 586 通过、5 既有跳过，0 失败、0 错误。未累加。两次均通过 Airstyle，verify 各模块 Checkstyle 为零。 |
+| `T2-security` | 1 | 单独完整复跑 `TestResourceSecurity`，26 项中 23 通过、3 错误，见下文。 |
+| `guide`、`docs`、`docs-final` | 0、0、0 | 学习材料中的 5 个类共 35 项通过。文档模块检查通过，包括 84 个保留标识符及 Thrift IDL。 |
+
+**基线对照**　原 19 类均执行。`TestManagedStatisticsScope` 从 14 例增至 16 例，`TestJdbcTableHandle` 从 2 例增至 3 例，其余原类数量不变。追加 13 类 62 项。5 个跳过与 T0 同名，同[原跳过说明](#prep-t0)，分别为数值拓宽、平均列长、分区、物化视图和 MySQL 自动统计。未据此认定原生 NDV 缺失。
+
+**额外认证错误**　`testJwtWithJwkAuthenticator`、`testJwtAndOAuth2AuthenticatorsSeparation`、`testJwtWithRefreshTokensForOAuth2Enabled` 在读取本机测试 JWK 时失败。原始和当前日志中均出现服务端 `Deflater has been closed` 及客户端 EOF。已核对两轮错误方法完全一致，尚未定位底层原因。这三项不能计为通过，也未调整测试或认证配置绕开。P1-00 可先用下方安全类命令复核环境。
+
+| 组别 | 方法与数据 | 本轮观察及边界 |
+| --- | --- | --- |
+| T01、T02、T03 | `TestMySqlManagedStatisticsMetadata` 6 项、`TestManagedStatisticsScope` 16 项、配置 2 项、真实 PostgreSQL 存储 17 项 | 原表绑定和直接投影、V1 隔离、W/R/X 的字节与缓存一致性、17 个原存储测试均通过。T03 使用受控对象版本，没有 002 控制表。 |
+| T15 | `testControlledIdentities`、`testMappingCannotGrantAccess` | 两行冻结表 `scope_item`，W、R、X 原生计数 2、2、1。W/R 同键，R 维护被拒，X 过滤、掩码、缺列均拒用。实际文件访问控制配合测试认证证明，另用 Trino 测试访问控制分别撤 W 的 INSERT、单列读，改清单撤维护资格，均拒绝。 |
+| T16 | `testDirectAuthentication`、`testSelfAssertion`、`testCredentialOverride`、`testUnknownProviderCannotClaimFixedCredentials`、`testReusedConnectionRoleDrift`、`testProxyAndUnknownIdentity` | 两段代理和返回同名、无证明、同名凭据配置、密码覆盖及未知提供器拒用。复用连接上真实执行 SET ROLE 检出角色变化。MySQL 代理字段异常是受控注入。 |
+| T24、T27 | `testUnsafeReconnectAndCancellation`、`testDisconnectBeforeExecution`、`testSameNameDifferentServer`、`testProtectedStatisticsRequireVerifiedConnection` | 实际 MySQL 连接，关闭页源模拟取消，执行前断线、透明重连、错实例和复用拒绝均核对关闭或拒绝。错误实例不会准备扫描 SQL。未声称完整请求取消或跨库发布已验。 |
+| T30 | `testProtectedPushdownAndRetry`、`testBindingAcrossRetries` | 先在页源层做投影、聚合、JSON 及新客户端重放。再用测试 catalog、文件系统 exchange、1 个 Coordinator 和 2 个 Worker，禁止 Coordinator 扫描。`T2-verify` 查询 `20261229_194503_00000_szpp3` 在已核验连接上注入一次故障，真实 TASK 换连接重试后 COUNT 为 2。查询 `20261229_194515_00001_szpp3` 在投影重试时切换至另一 MySQL 的同名同结构单行表，连接被拒绝并关闭。未注册正式过程，未发号。 |
+
+**复跑**　先核实实测提交与模块依赖。原 T0 使用下列前 7 模块和前 19 类，T2 用全部模块和类。原始命令在运行目录，以下为等价分组，最后一条用于独立诊断既有错误。
+
+```bash
+M=core/trino-spi,core/trino-main,lib/trino-plugin-toolkit,plugin/trino-base-jdbc,plugin/trino-mysql,plugin/trino-lakehouse,testing/trino-tests
+T=TestAnalyzer,TestTableScanStatsRule,TestQueryStateMachine,TestTracingMetadata,TestTracingConnectorMetadata,TestClassLoaderSafeWrappers,TestJdbcPlugin,TestJdbcTableHandle,TestCachingJdbcClient,TestMySqlPlugin,TestMySqlTableStatisticsMySql8Histograms,TestLakehouseMetadata,TestGetTableStatisticsOperations,TestColumnMetadata,TestConnectorViewDefinition,TestManagedStatisticsScope,TestManagedStatisticsConfig,TestMySqlManagedStatisticsMetadata,TestPostgresManagedStatisticsStore
+A=TestSession,TestQuerySessionSupplier,TestHttpRequestSessionContextFactory,TestSessionPropertyDefaults,TestTestingTrinoClient,TestJdbcPageSource,TestJdbcPageSourceProvider,TestReusableConnectionFactory,TestExtraCredentialProvider,TestCredentialProvider,TestMySqlClient,TestMySqlManagedStatisticsIdentityVerifier,TestMySqlManagedStatisticsTaskRetry
+./mvnw -o -pl "$M,testing/trino-testing" -Dtest="$T,$A" airstyle:check verify -fae -B -ntp
+./mvnw -o -pl core/trino-main -Dtest=TestResourceSecurity test -fae -B -ntp
+```
+
+**交接复核**　运行目录内的 `audit.py` 检查了 9 份 Markdown 的 1,844 处本地链接和 36 段 Bash 语法，核对 22 个模块的 225 对双向映射及 49 条依赖。M08 中的 N07 只保留停用记录。另核对两轮 TASK 重试日志、测试报告和 4 组 K V2 独立编码结果。
+
+**待验**　P1-02 实际签发并在事务内复核对象代次。P1-03 接入 M08/M21，取双开关、零库访问、DDL 和重新登记证据，再完成 M09–M11 表过程权限、采集与发布、取消清理和单批次重试。不能将这里的测试 catalog 替代[两轮联调](#sep-tests)。
 
 <a id="final"></a>
 
