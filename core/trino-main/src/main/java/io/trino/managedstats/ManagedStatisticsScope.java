@@ -15,12 +15,15 @@ package io.trino.managedstats;
 
 import com.google.common.hash.Hashing;
 import com.google.common.io.ByteArrayDataOutput;
+import io.trino.Session;
 import io.trino.connector.CatalogHandle;
 import io.trino.metadata.QualifiedObjectName;
 import io.trino.security.AccessControl;
 import io.trino.security.SecurityContext;
 import io.trino.spi.TrinoException;
 import io.trino.spi.connector.ColumnSchema;
+import io.trino.spi.connector.ManagedStatisticsBinding;
+import io.trino.spi.connector.ManagedStatisticsBinding.Source;
 import io.trino.spi.connector.ManagedStatisticsTarget;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
@@ -33,6 +36,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.collect.ImmutableList.toImmutableList;
@@ -93,22 +97,28 @@ public final class ManagedStatisticsScope
         return new ManagedStatisticsScope(clock, Optional.of(Denial.INVALID_MAPPING), Map.of());
     }
 
-    /**
-     * The caller supplies independently verified source identity evidence. Neither a client
-     * session property nor a value copied from the mapping constitutes such evidence.
-     */
+    // Only a direct server-authenticated session and a verified connector binding
+    // may enter the authorization path. The administrator file only restricts access.
     public Resolution resolve(
             AccessControl access,
-            SecurityContext context,
+            Session session,
             CatalogHandle catalog,
-            ManagedStatisticsTarget target,
-            Optional<String> verifiedProxy,
+            Optional<ManagedStatisticsBinding> binding,
             Operation operation)
     {
         requireNonNull(operation, "operation is null");
         if (unavailable.isPresent()) {
             return unavailable.get();
         }
+        if (!session.isDirectlyAuthenticated()) {
+            return Denial.UNVERIFIED_IDENTITY;
+        }
+        if (binding.isEmpty()) {
+            return Denial.UNVERIFIED_SOURCE;
+        }
+        SecurityContext context = SecurityContext.of(session);
+        ManagedStatisticsBinding verified = binding.orElseThrow();
+        ManagedStatisticsTarget target = verified.target();
         Subject subject = new Subject(context.getIdentity().getUser(), catalog.getId(), target.table().getSchemaName(), target.table().getTableName());
         Entry entry = entries.get(subject);
         if (entry == null) {
@@ -121,11 +131,8 @@ public final class ManagedStatisticsScope
         if (!row.validAt(clock.instant())) {
             return Denial.STALE;
         }
-        if (verifiedProxy.isEmpty() || verifiedProxy.get().isBlank()) {
-            return Denial.UNKNOWN_PROXY;
-        }
-        if (!verifiedProxy.get().equals(row.proxyScope())) {
-            return Denial.PROXY_MISMATCH;
+        if (!verified.source().equals(row.source())) {
+            return Denial.SOURCE_MISMATCH;
         }
         if (operation == Operation.MAINTAIN && !row.maintenance()) {
             return Denial.MAINTENANCE_DENIED;
@@ -152,18 +159,21 @@ public final class ManagedStatisticsScope
         catch (TrinoException _) {
             return Denial.ACCESS_DENIED;
         }
-        return new Scope(target, entry);
+        return new Scope(verified, entry);
     }
 
     /**
-     * Issue the same key for publication, lookup and query-local caching. A scope is
-     * valid only for the target checked by resolve and the mapping that issued it.
+     * M20 supplies a live registration for the authorized object. No version is inferred
+     * from an administrator data epoch, a schema fingerprint or a previous key. The store
+     * must still check for concurrent invalidation when reading or publishing.
      */
-    public KeyResult keyFor(ManagedStatisticsTarget target, Scope scope)
+    public KeyResult keyFor(Scope scope, ObjectVersion version)
     {
-        if (scope.target != target) {
+        if (!scope.object().equals(version.object())) {
             return Denial.OBJECT_MISMATCH;
         }
+        ManagedStatisticsTarget target = scope.binding.target();
+        Source source = scope.binding.source();
         Entry entry = scope.entry;
         Row row = entry.row();
         if (entries.get(row.subject()) != entry || !row.validAt(clock.instant())) {
@@ -179,14 +189,16 @@ public final class ManagedStatisticsScope
         }
 
         ByteArrayDataOutput key = newDataOutput();
-        key.writeByte(1); // Encoding version
+        key.writeByte(2); // Never alias unverified v1 records.
         writeText(key, entry.clusterId());
         writeText(key, row.tenantId());
         writeText(key, row.accessScopeId());
         writeText(key, entry.mappingVersion());
         writeText(key, row.rowPolicyVersion());
         writeText(key, row.columnMaskVersion());
-        writeText(key, row.proxyScope());
+        writeText(key, row.identityMode());
+        writeText(key, source.account());
+        writeText(key, source.roles());
         writeText(key, row.subject().catalogId());
         writeOptionalText(key, target.remoteCatalog());
         writeOptionalText(key, target.remoteSchema());
@@ -197,7 +209,21 @@ public final class ManagedStatisticsScope
         key.writeByte(2);
         key.writeInt(fingerprint.length);
         key.write(fingerprint);
+        writeText(key, source.version());
+        writeUuid(key, source.instanceId());
+        writeUuid(key, version.objectId());
+        key.writeByte(4);
+        key.writeInt(Long.BYTES);
+        key.writeLong(version.objectEpoch());
         return new ScopeKey(key.toByteArray());
+    }
+
+    private static void writeUuid(ByteArrayDataOutput output, UUID value)
+    {
+        output.writeByte(3);
+        output.writeInt(2 * Long.BYTES);
+        output.writeLong(value.getMostSignificantBits());
+        output.writeLong(value.getLeastSignificantBits());
     }
 
     // Fields are tagged (absent, UTF-8, binary) and lengths count bytes, not characters.
@@ -266,8 +292,9 @@ public final class ManagedStatisticsScope
         MISSING_MAPPING,
         OBJECT_MISMATCH,
         STALE,
-        UNKNOWN_PROXY,
-        PROXY_MISMATCH,
+        UNVERIFIED_IDENTITY,
+        UNVERIFIED_SOURCE,
+        SOURCE_MISMATCH,
         MAINTENANCE_DENIED,
         ACCESS_DENIED,
         ROW_FILTER,
@@ -277,13 +304,47 @@ public final class ManagedStatisticsScope
     public static final class Scope
             implements Resolution
     {
-        private final ManagedStatisticsTarget target;
+        private final ManagedStatisticsBinding binding;
         private final Entry entry;
 
-        private Scope(ManagedStatisticsTarget target, Entry entry)
+        private Scope(ManagedStatisticsBinding binding, Entry entry)
         {
-            this.target = target;
+            this.binding = binding;
             this.entry = entry;
+        }
+
+        public ManagedStatisticsBinding binding()
+        {
+            return binding;
+        }
+
+        // All aliases and permission keys for a physical table share one invalidation domain.
+        public SourceObject object()
+        {
+            ManagedStatisticsTarget target = binding.target();
+            Source source = binding.source();
+            return new SourceObject(entry.clusterId(), source.version(), source.instanceId(), target.remoteCatalog(), target.remoteSchema(), target.remoteTable());
+        }
+    }
+
+    public record SourceObject(String clusterId, String sourceBindingVersion, UUID instanceId, Optional<String> remoteCatalog, Optional<String> remoteSchema, String remoteTable)
+    {
+        public SourceObject
+        {
+            checkArgument(!clusterId.isBlank() && !sourceBindingVersion.isBlank() && !remoteTable.isBlank(), "Incomplete object");
+            requireNonNull(instanceId, "instanceId is null");
+            requireNonNull(remoteCatalog, "remoteCatalog is null");
+            requireNonNull(remoteSchema, "remoteSchema is null");
+        }
+    }
+
+    public record ObjectVersion(SourceObject object, UUID objectId, long objectEpoch)
+    {
+        public ObjectVersion
+        {
+            requireNonNull(object, "object is null");
+            checkArgument(!objectId.equals(new UUID(0, 0)), "Missing object identifier");
+            checkArgument(objectEpoch > 0, "Invalid object epoch");
         }
     }
 
@@ -314,7 +375,8 @@ public final class ManagedStatisticsScope
             String tenantId,
             String rowPolicyVersion,
             String columnMaskVersion,
-            String proxyScope,
+            String identityMode,
+            Source source,
             String accessScopeId,
             boolean maintenance,
             Instant validFrom,
@@ -325,7 +387,7 @@ public final class ManagedStatisticsScope
         {
             requireNonNull(subject, "subject is null");
             checkArgument(!remoteTable.isBlank() && !tenantId.isBlank() && !rowPolicyVersion.isBlank() && !columnMaskVersion.isBlank() &&
-                    !proxyScope.isBlank() && !accessScopeId.isBlank() && !dataEpoch.isBlank(), "Incomplete mapping");
+                    "FIXED".equals(identityMode) && source != null && !accessScopeId.isBlank() && !dataEpoch.isBlank(), "Incomplete mapping");
             checkArgument(validFrom.isBefore(validUntil), "Invalid validity interval");
         }
 
