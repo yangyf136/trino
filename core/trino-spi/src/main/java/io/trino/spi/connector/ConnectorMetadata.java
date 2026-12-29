@@ -471,6 +471,15 @@ public interface ConnectorMetadata
     }
 
     /**
+     * Verify the fixed source on the connection used for target discovery. Return empty
+     * unless execution can enforce the same source on every actual scan connection.
+     */
+    default Optional<ManagedStatisticsBinding> getManagedStatisticsBinding(ConnectorSession session, ConnectorTableHandle tableHandle)
+    {
+        return Optional.empty();
+    }
+
+    /**
      * Get statistics for table.
      */
     default TableStatistics getTableStatistics(ConnectorSession session, ConnectorTableHandle tableHandle)

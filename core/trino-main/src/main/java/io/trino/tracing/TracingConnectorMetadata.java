@@ -51,6 +51,7 @@ import io.trino.spi.connector.JoinApplicationResult;
 import io.trino.spi.connector.JoinStatistics;
 import io.trino.spi.connector.JoinType;
 import io.trino.spi.connector.LimitApplicationResult;
+import io.trino.spi.connector.ManagedStatisticsBinding;
 import io.trino.spi.connector.ManagedStatisticsTarget;
 import io.trino.spi.connector.MaterializedViewFreshness;
 import io.trino.spi.connector.ProjectionApplicationResult;
@@ -359,6 +360,15 @@ public class TracingConnectorMetadata
         Span span = startSpan("getManagedStatisticsTarget", tableHandle);
         try (var _ = scopedSpan(span)) {
             return delegate.getManagedStatisticsTarget(session, tableHandle);
+        }
+    }
+
+    @Override
+    public Optional<ManagedStatisticsBinding> getManagedStatisticsBinding(ConnectorSession session, ConnectorTableHandle tableHandle)
+    {
+        Span span = startSpan("getManagedStatisticsBinding", tableHandle);
+        try (var _ = scopedSpan(span)) {
+            return delegate.getManagedStatisticsBinding(session, tableHandle);
         }
     }
 

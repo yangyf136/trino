@@ -126,6 +126,7 @@ public class TestMySqlManagedStatisticsMetadata
     void testBaseRelationIdentity()
     {
         assertThat(new DefaultJdbcMetadata(client, true, Set.of()).getManagedStatisticsTarget(SESSION, BASE)).isEmpty();
+        assertThat(new DefaultJdbcMetadata(client, true, Set.of()).getManagedStatisticsBinding(SESSION, BASE)).isEmpty();
         JdbcTableHandle other = table("other");
         // Native JDBC equality intentionally ignores the remote name.
         assertThat(other).isEqualTo(BASE);

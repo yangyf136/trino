@@ -74,6 +74,7 @@ import io.trino.spi.connector.ConnectorWritableTableHandle;
 import io.trino.spi.connector.Constraint;
 import io.trino.spi.connector.ConstraintApplicationResult;
 import io.trino.spi.connector.LimitApplicationResult;
+import io.trino.spi.connector.ManagedStatisticsBinding;
 import io.trino.spi.connector.ManagedStatisticsTarget;
 import io.trino.spi.connector.MaterializedViewFreshness;
 import io.trino.spi.connector.ProjectionApplicationResult;
@@ -366,6 +367,12 @@ public class LakehouseMetadata
     public Optional<ManagedStatisticsTarget> getManagedStatisticsTarget(ConnectorSession session, ConnectorTableHandle tableHandle)
     {
         return forHandle(tableHandle).getManagedStatisticsTarget(session, tableHandle);
+    }
+
+    @Override
+    public Optional<ManagedStatisticsBinding> getManagedStatisticsBinding(ConnectorSession session, ConnectorTableHandle tableHandle)
+    {
+        return forHandle(tableHandle).getManagedStatisticsBinding(session, tableHandle);
     }
 
     @Override
