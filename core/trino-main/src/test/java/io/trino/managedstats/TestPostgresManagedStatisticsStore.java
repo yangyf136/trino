@@ -642,10 +642,14 @@ public class TestPostgresManagedStatisticsStore
     void testLostAcknowledgement()
             throws SQLException
     {
+        // Separate requests for the four outcomes. An unknown batch is never sent again.
+        Measurement absent = measurement(0);
         Measurement first = measurement(1);
         Measurement second = measurement(2);
+        Measurement overtaken = measurement(2);
         Measurement third = measurement(3);
-        assertThat(publishWithoutReceipt(first, Connection::rollback)).isEqualTo(PublishResult.UNKNOWN);
+        assertThat(publishWithoutReceipt(absent, Connection::rollback)).isEqualTo(PublishResult.UNKNOWN);
+        assertThat(store.confirmBatch(absent)).isEqualTo(PublishResult.UNKNOWN);
         assertThat(current()).isEmpty();
         assertThat(publishWithoutReceipt(first, Connection::commit)).isEqualTo(PublishResult.PUBLISHED);
         assertThat(current()).contains(first);
@@ -655,7 +659,8 @@ public class TestPostgresManagedStatisticsStore
             connection.rollback();
         })).isEqualTo(PublishResult.UNKNOWN);
         assertThat(current()).contains(first);
-        assertThat(publishWithoutReceipt(second, connection -> {
+        assertThat(store.confirmBatch(second)).isEqualTo(PublishResult.UNKNOWN);
+        assertThat(publishWithoutReceipt(overtaken, connection -> {
             connection.commit();
             assertThat(store.publish(third)).isEqualTo(PublishResult.PUBLISHED);
         })).isEqualTo(PublishResult.SUPERSEDED);
@@ -678,7 +683,8 @@ public class TestPostgresManagedStatisticsStore
                 }
                 assertThat(original.isClosed()).isTrue();
                 assertThat(timeout).isPositive().isLessThan(initialTimeout.get());
-                return open();
+                log.info("T26 initial write budget=%s ms remaining confirmation budget=%s ms", initialTimeout.get(), timeout);
+                return asReadOnlyConnection();
             });
             PublishResult result = unreliable.publish(value);
             assertThat(opens.get()).isEqualTo(2);
@@ -866,6 +872,110 @@ public class TestPostgresManagedStatisticsStore
         }
     }
 
+    private PostgresManagedStatisticsStore asRole(String setRole)
+    {
+        return new PostgresManagedStatisticsStore(_ -> {
+            Connection connection = open();
+            try (Statement statement = connection.createStatement()) {
+                statement.execute(setRole);
+                return connection;
+            }
+            catch (SQLException e) {
+                connection.close();
+                throw e;
+            }
+        });
+    }
+
+    @Test
+    @Timeout(15)
+    void testControlLockDeadline()
+            throws Exception
+    {
+        Measurement value = measurement(15);
+        long last = lastGeneration();
+        try (Connection blocker = open(); Statement lock = blocker.createStatement(); ExecutorService executor = newFixedThreadPool(2)) {
+            blocker.setAutoCommit(false);
+            lock.execute("SELECT object_id FROM managed_stats.object_state FOR UPDATE");
+            Future<Long> reserve = executor.submit(() -> {
+                long start = nanoTime();
+                assertThatThrownBy(() -> store.reserveBatch(writer))
+                        .isInstanceOfSatisfying(SQLException.class, failure -> assertThat(failure.getSQLState()).isIn("57014", "08006"));
+                return nanoTime() - start;
+            });
+            Future<Long> invalidate = executor.submit(() -> {
+                long start = nanoTime();
+                Blocked result = (Blocked) store.objects().beginChange("cluster-1", ITEM);
+                assertThat(result.cause().getSQLState()).isIn("57014", "08006");
+                return nanoTime() - start;
+            });
+            // No client cancellation or sleep is needed. PostgreSQL reports both lock waiters.
+            assertEventually(new Duration(3, SECONDS), () -> {
+                try (ResultSet result = lock.executeQuery("SELECT count(*) FROM pg_locks WHERE NOT granted AND locktype IN ('transactionid', 'tuple')")) {
+                    assertThat(result.next()).isTrue();
+                    assertThat(result.getInt(1)).isGreaterThanOrEqualTo(2);
+                }
+            });
+            long failedReserve = reserve.get(6, SECONDS);
+            long failedChange = invalidate.get(6, SECONDS);
+            assertThat(failedReserve).isLessThanOrEqualTo(SECONDS.toNanos(5));
+            assertThat(failedChange).isLessThanOrEqualTo(SECONDS.toNanos(5));
+            log.info("T21 blocked reserve=%s ms invalidation=%s ms", NANOSECONDS.toMillis(failedReserve), NANOSECONDS.toMillis(failedChange));
+            blocker.rollback();
+        }
+        assertReleased();
+        assertThat(lastGeneration()).isEqualTo(last);
+        assertThat(store.objects().pendingChanges("cluster-1")).isEmpty();
+        assertThat(store.publish(value)).isEqualTo(PublishResult.PUBLISHED);
+    }
+
+    @Test
+    void testLimitedWriter()
+            throws SQLException
+    {
+        try (Connection owner = open(); Statement grant = owner.createStatement()) {
+            grant.execute(
+                    """
+                    CREATE ROLE stats_writer NOLOGIN;
+                    GRANT USAGE ON SCHEMA managed_stats TO stats_writer;
+                    GRANT USAGE ON SEQUENCE managed_stats.collection_generation TO stats_writer;
+                    GRANT SELECT, INSERT, UPDATE ON managed_stats.current_table_stats TO stats_writer;
+                    GRANT SELECT, UPDATE (object_id) ON managed_stats.object_state TO stats_writer
+                    """);
+        }
+        PostgresManagedStatisticsStore limited = asRole("SET ROLE stats_writer");
+        Batch batch = limited.reserveBatch(writer);
+        Measurement value = new Measurement(batch, COLLECTED, 20);
+        assertThat(limited.publish(value)).isEqualTo(PublishResult.PUBLISHED);
+        assertThat(limited.confirmBatch(value)).isEqualTo(PublishResult.PUBLISHED);
+        assertThat(limited.objects().beginChange("cluster-1", ITEM)).isInstanceOf(Blocked.class);
+        assertThatThrownBy(() -> limited.objects().cleanInvalidated(writer.version().objectId(), 1))
+                .isInstanceOf(SQLException.class).hasMessageContaining("permission denied");
+        assertThat(current()).contains(value);
+        assertReleased();
+    }
+
+    @Test
+    void testDamagedAssociation(@TempDir Path directory)
+            throws Exception
+    {
+        ScopeKey good = key(directory, "W", "tenant-2", "version-1");
+        Measurement zero = new Measurement(store.reserveBatch(good), COLLECTED, 0);
+        Measurement bad = measurement(4);
+        assertThat(store.publish(zero)).isEqualTo(PublishResult.PUBLISHED);
+        assertThat(store.publish(bad)).isEqualTo(PublishResult.PUBLISHED);
+        try (Connection connection = open(); PreparedStatement corrupt = connection.prepareStatement(
+                "UPDATE managed_stats.current_table_stats SET object_epoch = object_epoch + 1 WHERE scope_key = ?")) {
+            corrupt.setBytes(1, writer.encoded());
+            assertThat(corrupt.executeUpdate()).isOne();
+        }
+        assertThat(store.readPublished(List.of(writer, good))).containsOnlyKeys(good);
+        assertThat(store.confirmBatch(bad)).isEqualTo(PublishResult.UNKNOWN);
+        assertThat(store.confirmBatch(zero)).isEqualTo(PublishResult.PUBLISHED);
+        assertThat(store.publish(measurement(6))).isEqualTo(PublishResult.UNKNOWN);
+        assertThat(current()).contains(bad);
+    }
+
     @Test
     void testReadOnlyRole()
             throws SQLException
@@ -881,17 +991,8 @@ public class TestPostgresManagedStatisticsStore
                     GRANT SELECT ON managed_stats.current_table_stats, managed_stats.object_state TO stats_reader
                     """);
         }
-        PostgresManagedStatisticsStore readOnly = new PostgresManagedStatisticsStore(_ -> {
-            Connection connection = open();
-            try (Statement statement = connection.createStatement()) {
-                statement.execute("SET ROLE stats_reader");
-                return connection;
-            }
-            catch (SQLException e) {
-                connection.close();
-                throw e;
-            }
-        });
+        PostgresManagedStatisticsStore readOnly = asRole("SET ROLE stats_reader");
+        assertThat(readOnly.confirmBatch(value)).isEqualTo(PublishResult.PUBLISHED);
         assertThat(readOnly.readPublished(List.of(writer)).get(writer).measurement()).isEqualTo(value);
         assertThatThrownBy(() -> readOnly.reserveBatch(writer)).isInstanceOf(SQLException.class).hasMessageContaining("permission denied");
         assertThatThrownBy(() -> readOnly.publish(value)).isInstanceOf(SQLException.class).hasMessageContaining("permission denied");
@@ -1000,6 +1101,20 @@ public class TestPostgresManagedStatisticsStore
                 throw e.getCause();
             }
         });
+    }
+
+    private Connection asReadOnlyConnection()
+            throws SQLException
+    {
+        Connection connection = open();
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("SET default_transaction_read_only = on");
+            return connection;
+        }
+        catch (SQLException failure) {
+            connection.close();
+            throw failure;
+        }
     }
 
     private Connection open()

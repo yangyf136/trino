@@ -174,6 +174,7 @@ public final class PostgresManagedStatisticsStore
 
             commitAttempted = true;
             connection.commit();
+            deadline.remainingMillis();
             return PublishResult.PUBLISHED;
         }
         catch (SQLException failure) {

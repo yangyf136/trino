@@ -48,7 +48,7 @@ public class TestManagedStatisticsRecovery
     private static final Logger log = Logger.get(TestManagedStatisticsRecovery.class);
 
     @Test
-    void testMigrationAndRollback()
+    void testMigrationAndRollback(@TempDir Path directory)
             throws Exception
     {
         String migration = Resources.toString(Resources.getResource("managedstats/002-object-lifecycle.sql"), UTF_8);
@@ -63,11 +63,19 @@ public class TestManagedStatisticsRecovery
                         VALUES (decode('0101', 'hex'), nextval('managed_stats.collection_generation'), 'legacy', now(), 18000)
                         """;
                 ddl.execute(legacy);
+                // A controlled P1-01 vector is only a test input. Without 002 it must never authorize a reservation.
+                var sample = authorized(directory, "W", "tenant-1", "version-1", "mysql", "tpch", "item", "load-1", 1);
+                var key = sample.key(new ObjectVersion(sample.scope().object(), new UUID(0, 2), 1));
+                assertThat(key.encoded()).hasSize(282);
+                PostgresManagedStatisticsStore store = new PostgresManagedStatisticsStore(database.getJdbcUrl(), database.getUsername(), database.getPassword());
+                assertThatThrownBy(() -> store.reserveBatch(key)).isInstanceOf(SQLException.class).hasMessageContaining("object_state");
                 // Exercise the deployment transaction on a populated 001, then abandon it before commit.
                 ddl.execute(migration.replace("COMMIT;", "ROLLBACK;"));
                 assertThat(number(ddl, "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'managed_stats'")).isOne();
                 assertThat(number(ddl, "SELECT row_count FROM managed_stats.current_table_stats")).isEqualTo(18_000);
                 ddl.execute(migration);
+                assertThat(store.readPublished(List.of(key))).isEmpty();
+                assertThatThrownBy(() -> store.reserveBatch(key)).isInstanceOf(SQLException.class).hasMessageContaining("UNKNOWN");
                 assertThat(number(ddl, "SELECT count(*) FROM managed_stats.object_state")).isZero();
                 assertThat(number(ddl, "SELECT count(*) FROM managed_stats.current_table_stats WHERE object_id IS NULL AND object_epoch IS NULL")).isOne();
                 assertThatThrownBy(() -> ddl.execute(legacy.replace("0101", "0102"))).isInstanceOf(SQLException.class).hasMessageContaining("registered_version");
