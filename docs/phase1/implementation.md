@@ -354,6 +354,8 @@ B=TestManagedStatisticsScope,TestManagedStatisticsConfig
 
 **测试起点**　各分支按[前置回归范围](acceptance.md#p1-03-entry)在实际改造起点建立 T0，记录数据、W/R/X、源端身份、权限及冻结窗口。独立记录两项迭代和联合回归结果，不能抵扣 1.3 的两轮 T2。下表后缀只区分模块内工作单元。
 
+**1.2 本轮记录**　[独立交接](../handover/phase1/P1-02-iteration.md)包含 002 部署、注销与重建、受限角色、控制事务、回执不明及操作恢复。起点 `8ac6047003ad` 保留管理文档。相对 `develop` 的 merge-base 为 `d99a5a87a796`，实测代码 `ee76884c1440`。见[逐文件提交映射](../P1-02.md#iteration)和[本轮 T0–T2](acceptance.md#store-iteration)。等待 P1-00 复核，不代替合入后联合回归。
+
 #### 两项原分支改造
 
 **1.1 本轮记录**　[独立交接](../handover/phase1/P1-01-iteration.md)列明可信绑定及 K V2 样例。起点 `7263aabe2246`，实测 `4fa80d9a0791`，已确认交付 `45b2255bfcb8`。[验收及合入记录](acceptance.md#scope-integration)保留 JWK 未决项。
