@@ -18,7 +18,10 @@ import io.airlift.log.Logger;
 import io.airlift.units.Duration;
 import io.trino.Session;
 import io.trino.connector.CatalogHandle;
+import io.trino.managedstats.ManagedStatisticsObjectManager.Blocked;
 import io.trino.managedstats.ManagedStatisticsObjectManager.Change;
+import io.trino.managedstats.ManagedStatisticsObjectManager.ChangeResult;
+import io.trino.managedstats.ManagedStatisticsObjectManager.Pending;
 import io.trino.managedstats.ManagedStatisticsObjectManager.Target;
 import io.trino.managedstats.ManagedStatisticsScope.ObjectVersion;
 import io.trino.managedstats.ManagedStatisticsScope.Scope;
@@ -80,6 +83,7 @@ import static io.trino.testing.assertions.Assert.assertEventually;
 import static java.lang.System.nanoTime;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.time.ZoneOffset.UTC;
+import static java.util.concurrent.Executors.newFixedThreadPool;
 import static java.util.concurrent.Executors.newSingleThreadExecutor;
 import static java.util.concurrent.TimeUnit.NANOSECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -228,6 +232,224 @@ public class TestPostgresManagedStatisticsStore
             throws SQLException
     {
         store.objects().completeChange(change, Map.of(writer.version().objectId(), List.of(original.scope())));
+    }
+
+    @Test
+    @Timeout(25)
+    void testPublishRacesInvalidation()
+            throws Exception
+    {
+        race(true);
+        writer = original.key(store.objects().resolve(original.scope()).orElseThrow());
+        race(false);
+    }
+
+    private void race(boolean publishFirst)
+            throws Exception
+    {
+        Measurement value = measurement(123);
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger owner = new AtomicInteger();
+        PostgresManagedStatisticsStore paused = new PostgresManagedStatisticsStore(_ -> interceptCommit(open(), connection -> {
+            try (Statement statement = connection.createStatement(); ResultSet result = statement.executeQuery("SELECT pg_backend_pid()")) {
+                assertThat(result.next()).isTrue();
+                owner.set(result.getInt(1));
+            }
+            locked.countDown();
+            try {
+                assertThat(release.await(4, SECONDS)).isTrue();
+            }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new SQLException(e);
+            }
+            connection.commit();
+        }));
+        try (ExecutorService executor = newFixedThreadPool(2)) {
+            Future<PublishResult> publish;
+            Future<ChangeResult> invalidate;
+            try {
+                if (publishFirst) {
+                    publish = executor.submit(() -> paused.publish(value));
+                    assertThat(locked.await(3, SECONDS)).isTrue();
+                    invalidate = executor.submit(() -> store.objects().beginChange("cluster-1", ITEM));
+                }
+                else {
+                    invalidate = executor.submit(() -> paused.objects().beginChange("cluster-1", ITEM));
+                    assertThat(locked.await(3, SECONDS)).isTrue();
+                    publish = executor.submit(() -> store.publish(value));
+                }
+                // Observe the actual waiter and blocker from a third connection. Neither the
+                // uncommitted version nor the in-flight invalidation may leak through a read.
+                try (Connection observer = open(); PreparedStatement waiters = observer.prepareStatement(
+                        "SELECT pid FROM pg_locks WHERE NOT granted AND ? = ANY(pg_blocking_pids(pid))")) {
+                    waiters.setInt(1, owner.get());
+                    assertEventually(new Duration(2, SECONDS), () -> {
+                        try (ResultSet result = waiters.executeQuery()) {
+                            assertThat(result.next()).isTrue();
+                            log.info("T20-3 publishFirst=%s holder=%s waiter=%s load=%s version=%s batch=%s",
+                                    publishFirst,
+                                    owner.get(),
+                                    result.getInt(1),
+                                    writer.dataEpoch(),
+                                    writer.version(),
+                                    value.batch().id());
+                        }
+                    });
+                }
+                assertThat(store.objects().resolve(original.scope())).contains(writer.version());
+                assertThat(store.readPublished(List.of(writer))).isEmpty();
+            }
+            finally {
+                release.countDown();
+            }
+            Change change = (Change) invalidate.get(5, SECONDS);
+            PublishResult result = publish.get(5, SECONDS);
+            assertThat(result).isEqualTo(publishFirst ? PublishResult.PUBLISHED : PublishResult.INVALIDATED);
+            assertThat(current()).isEqualTo(publishFirst ? Optional.of(value) : Optional.empty());
+            assertThat(store.confirmBatch(value)).isEqualTo(PublishResult.INVALIDATED);
+            assertThat(store.readPublished(List.of(writer))).isEmpty();
+            assertReleased();
+            complete(change);
+            assertThat(store.objects().resolve(original.scope()).orElseThrow().objectEpoch()).isEqualTo(writer.version().objectEpoch() + 1);
+            log.info("T20-3 publishFirst=%s result=%s DDL=%s fresh reader missed old key", publishFirst, result, change);
+        }
+    }
+
+    private void assertReleased()
+            throws SQLException
+    {
+        try (Connection observer = open(); Statement statement = observer.createStatement()) {
+            assertEventually(new Duration(2, SECONDS), () -> {
+                try (ResultSet result = statement.executeQuery(
+                        """
+                        SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+                        AND backend_type = 'client backend' AND pid <> pg_backend_pid()
+                        """)) {
+                    assertThat(result.next()).isTrue();
+                    assertThat(result.getInt(1)).isZero();
+                }
+            });
+            log.info("Independent PostgreSQL observer found zero other client backends");
+        }
+    }
+
+    @Test
+    void testFailedDdl()
+            throws SQLException
+    {
+        Measurement first = measurement(20);
+        assertThat(store.publish(first)).isEqualTo(PublishResult.PUBLISHED);
+        AtomicInteger sourceCalls = new AtomicInteger();
+        for (boolean committed : List.of(false, true)) {
+            ManagedStatisticsObjectManager unreliable = new PostgresManagedStatisticsStore(_ -> interceptCommit(open(), connection -> {
+                if (committed) {
+                    connection.commit();
+                }
+                else {
+                    connection.rollback();
+                }
+                throw new SQLException("Lost invalidation acknowledgement");
+            })).objects();
+            ChangeResult result = unreliable.beginChange("cluster-1", ITEM);
+            if (result instanceof Change) {
+                sourceCalls.incrementAndGet();
+            }
+            assertThat(result).isInstanceOf(Blocked.class);
+            assertThat(sourceCalls.get()).isZero();
+            assertReleased();
+            List<Pending> pending = store.objects().pendingChanges("cluster-1");
+            if (!committed) {
+                assertThat(pending).isEmpty();
+                assertThat(store.confirmBatch(first)).isEqualTo(PublishResult.PUBLISHED);
+                continue;
+            }
+            Change change = pending.getFirst().change();
+            assertThat(change.operationId()).isEqualTo(((Blocked) result).operationId());
+            assertThat(store.confirmBatch(first)).isEqualTo(PublishResult.INVALIDATED);
+            store.objects().quarantine(change);
+            assertThat(store.objects().resolve(original.scope())).isEmpty();
+            store.objects().reconcile(change, Map.of(writer.version().objectId(), List.of(original.scope())));
+            log.info("T21 lost acknowledgement sourceCalls=%s recovered=%s", sourceCalls.get(), change);
+        }
+        // Source outcome is known, but the final registration rolls back. It must stay fenced.
+        Change next = beginChange();
+        ManagedStatisticsObjectManager failing = new PostgresManagedStatisticsStore(_ -> interceptCommit(open(), connection -> {
+            connection.rollback();
+            throw new SQLException("Final registration failed");
+        })).objects();
+        assertThatThrownBy(() -> failing.completeChange(next, Map.of(writer.version().objectId(), List.of(original.scope()))))
+                .isInstanceOf(SQLException.class).hasMessageContaining("Final registration failed");
+        assertThat(store.objects().pendingChanges("cluster-1")).containsExactly(new Pending(next, false));
+        assertThat(store.objects().resolve(original.scope())).isEmpty();
+        assertThat(store.readPublished(List.of(writer))).isEmpty();
+        assertReleased();
+        log.info("T20-7 final registration failed, isolated=%s", next);
+    }
+
+    @Test
+    void testUnknownDuringChange()
+            throws SQLException
+    {
+        Measurement value = measurement(20);
+        long last = lastGeneration();
+        PublishResult result = publishWithoutReceipt(value, connection -> {
+            connection.commit();
+            store.objects().quarantine(beginChange());
+        });
+        assertThat(result).isEqualTo(PublishResult.INVALIDATED);
+        assertThat(current()).contains(value);
+        assertThat(store.confirmBatch(value)).isEqualTo(PublishResult.INVALIDATED);
+        assertThat(lastGeneration()).isEqualTo(last);
+        assertThat(store.readPublished(List.of(writer))).isEmpty();
+        assertReleased();
+    }
+
+    @Test
+    void testReenableAfterDdl(@TempDir Path directory)
+            throws Exception
+    {
+        Measurement delayed = measurement(1);
+        store.publish(measurement(2));
+        Authorized other = authorized(directory, "W", "tenant-1", "version-1", "mysql", "tpch", "item", "load-2", 1);
+        assertThat(store.objects().resolve(other.scope())).isEmpty();
+        assertThatThrownBy(() -> store.reserveBatch(other.key(writer.version()))).isInstanceOf(SQLException.class);
+        assertThatThrownBy(() -> store.objects().register(List.of(other.scope()))).isInstanceOf(SQLException.class);
+        // Before re-enabling a frozen catalog the administrator must explicitly retire old bindings.
+        Change disabled = beginChange();
+        store.objects().completeChange(disabled, Map.of(writer.version().objectId(), List.of()));
+        ObjectVersion reloaded = store.objects().register(List.of(other.scope()));
+        assertThat(reloaded.objectId()).isEqualTo(writer.version().objectId());
+        assertThat(reloaded.objectEpoch()).isGreaterThan(writer.version().objectEpoch());
+        assertThat(store.objects().resolve(original.scope())).isEmpty();
+        ScopeKey fresh = other.key(reloaded);
+        assertThat(store.readPublished(List.of(writer, fresh))).isEmpty();
+        assertThat(store.publish(delayed)).isEqualTo(PublishResult.INVALIDATED);
+        assertThat(store.publish(new Measurement(store.reserveBatch(fresh), COLLECTED, 3))).isEqualTo(PublishResult.PUBLISHED);
+        assertThat(store.readPublished(List.of(writer, fresh))).containsOnlyKeys(fresh);
+    }
+
+    @Test
+    void testSwitchSource(@TempDir Path directory)
+            throws Exception
+    {
+        Measurement delayed = measurement(10);
+        Authorized switched = authorized(directory, "W", "tenant-1", "version-1", "mysql", "tpch", "item", "load-1", 2);
+        assertThat(store.objects().resolve(switched.scope())).isEmpty();
+        assertThatThrownBy(() -> store.objects().register(List.of(switched.scope()))).isInstanceOf(SQLException.class);
+        Change change = beginChange();
+        assertThatThrownBy(() -> store.objects().completeChange(change, Map.of(writer.version().objectId(), List.of(switched.scope()))))
+                .isInstanceOf(SQLException.class);
+        store.objects().completeChange(change, Map.of(writer.version().objectId(), List.of()));
+        ObjectVersion version = store.objects().register(List.of(switched.scope()));
+        assertThat(version.objectId()).isNotEqualTo(writer.version().objectId());
+        assertThat(store.objects().resolve(original.scope())).isEmpty();
+        ScopeKey fresh = switched.key(version);
+        assertThat(store.publish(delayed)).isEqualTo(PublishResult.INVALIDATED);
+        assertThat(store.publish(new Measurement(store.reserveBatch(fresh), COLLECTED, 1))).isEqualTo(PublishResult.PUBLISHED);
+        assertThat(store.readPublished(List.of(writer, fresh))).containsOnlyKeys(fresh);
+        log.info("T20-8 source switch old=%s late=%s change=%s new=%s", writer.version(), delayed.batch().id(), change, version);
     }
 
     @Test
