@@ -266,7 +266,7 @@ flowchart TB
 
 ### 4.2　步骤 1.2 · 独立 PostgreSQL 发布与读取
 
-P1-02 在 `feature/phase1-statistics-store` 基于已确认的 P1-01 交付扩展 M04–M07，新增 [M20](#m20)、[M22](#m22)。两项改造分别验收后统一集成，真实 DDL 调用留给 M21。
+P1-02 在 `feature/phase1-statistics-store` 基于 P1-01 的 `develop` 合入提交扩展 M04–M07，新增 [M20](#m20)、[M22](#m22)。1.2 验收合入后进行联合回归，真实 DDL 调用留给 M21。
 
 <a id="m04"></a>
 
@@ -418,7 +418,7 @@ sequenceDiagram
 
 ### 4.3　步骤 1.3 · MySQL 表过程采集与对象保护
 
-P1-01、P1-02 的改造统一合入 `develop` 并复验后，从最新 `develop` 重建 `feature/phase1-mysql-analyze`。第一验收点完成 [M08](#m08) 注册与开关、[M21](#m21) 真实 DDL，联调已交付的 M19、M20、M22。经 P1-00 复核和负责人确认后，第二验收点完成 M08 参数装配和 M09–M11。见[分支交接与两个验收点](implementation.md#iteration)。
+P1-01、P1-02 的改造依次合入 `develop` 并复验后，从最新 `develop` 重建 `feature/phase1-mysql-analyze`。第一验收点完成 [M08](#m08) 注册与开关、[M21](#m21) 真实 DDL，联调已交付的 M19、M20、M22。经 P1-00 复核和负责人确认后，第二验收点完成 M08 参数装配和 M09–M11。见[分支交接与两个验收点](implementation.md#iteration)。
 
 <a id="m08"></a>
 

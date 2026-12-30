@@ -208,7 +208,7 @@ TASK 调度期间保留每个逻辑分区最终被接受的成功 attempt，以�
 
 <a id="phase-1-gate"></a>
 
-**交付组织**　保留 1.1、1.2 原交付及验收记录。P1-01 先改造并交接，P1-02 再基于该交付完成改造。两项分别验收后统一按顺序合入 `develop`。核实集成结果后，从最新 `develop` 重新创建 P1-03 分支。1.3 仍分两个验收点，首轮经 P1-00 复核、负责人确认后再进入真实采集。五步、22 个模块和独立终验不变。详见[实施与交接](../phase1/implementation.md#iteration)。
+**交付组织**　保留 1.1、1.2 原交付及验收记录。P1-01 改造通过验收并合入 `develop` 后，P1-02 从合入点继续改造，完成后独立报验和申请合入。核实集成结果后，从最新 `develop` 重新创建 P1-03 分支。1.3 仍分两个验收点，首轮经 P1-00 复核、负责人确认后再进入真实采集。五步、22 个模块和独立终验不变。详见[实施与交接](../phase1/implementation.md#iteration)。
 
 **阶段通过条件。** 维护身份能发布，业务身份在适用范围内能读到，不同权限的业务身份不能复用。MySQL 原生可能已提供表行数，因此行数用来证明采集发布，缺失的列指标用来证明托管统计进入业务规划。优化器保留原计划的样本也记录其来源和估计。[MySQL 原生缺统计测试](../../plugin/trino-mysql/src/test/java/io/trino/plugin/mysql/TestMySqlTableStatisticsMySql8Histograms.java#L88) · [Trino 扫描估计测试](../../core/trino-main/src/test/java/io/trino/cost/TestTableScanStatsRule.java)
 
