@@ -354,7 +354,9 @@ B=TestManagedStatisticsScope,TestManagedStatisticsConfig
 
 **测试起点**　各分支按[前置回归范围](acceptance.md#p1-03-entry)在实际改造起点建立 T0，记录数据、W/R/X、源端身份、权限及冻结窗口。独立记录两项迭代和联合回归结果，不能抵扣 1.3 的两轮 T2。下表后缀只区分模块内工作单元。
 
-**1.2 本轮记录**　[独立交接](../handover/phase1/P1-02-iteration.md)包含 002 部署、注销与重建、受限角色、控制事务、回执不明及操作恢复。起点 `8ac6047003ad` 保留管理文档。相对 `develop` 的 merge-base 为 `d99a5a87a796`，实测代码 `ee76884c1440`。见[逐文件提交映射](../P1-02.md#iteration)和[本轮 T0–T2](acceptance.md#store-iteration)。等待 P1-00 复核，不代替合入后联合回归。
+**1.2 本轮记录**　[独立交接](../handover/phase1/P1-02-iteration.md)包含 002 部署、注销与重建、受限角色、控制事务、回执不明及操作恢复。起点 `8ac6047003ad` 保留管理文档。相对 `develop` 的 merge-base 为 `d99a5a87a796`，实测代码 `ee76884c1440`。见[逐文件提交映射](../P1-02.md#iteration)和[本轮 T0–T2](acceptance.md#store-iteration)。首次送审 `9be0705ab1e6` 被退回，原证据保留。
+
+**1.2 整改记录**　按方案 A 在原分支修复 [P1-02-R02](../P1-02.md#r02)，实测 `a533cc8e3562`。见[独立 T0、失败复现及逐方法复测](acceptance.md#p1-02-r02)。由 P1-00 复验后再报负责人。未授予新的 CI 例外，合入、联合回归、重建与启动 1.3 仍各有前置条件。
 
 #### 两项原分支改造
 

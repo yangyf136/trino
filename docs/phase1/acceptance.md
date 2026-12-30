@@ -2,7 +2,7 @@
 
 [技术设计](design-v1.md) · [工程实施](implementation.md) · [研发进度](progress.md) · [技术决策](decisions.md) · **测试验收** · [编号规范](implementation.md#numbering)
 
-**当前结论**　负责人已确认步骤 1.1 正式交付。M01–M03 已通过 [P1-00 技术验收](#p1-01-review)并[合入本地 `develop`](#p1-01-merge)。步骤 1.2 [整改](#p1-02-r01)后已获 P1-00 批准交付并[合入本地 `develop`](#p1-02-merge)。[P1-00 前置复核](#p1-03-entry)通过，负责人已[确认 D11 并批准启动 1.3](decisions.md#p1-03-start)。[D13–D26](decisions.md#sep-decisions) 已确认。旧验收只覆盖当时范围。按 [D25 最新安排](decisions.md#scope-delivery)，[1.1 迭代已验收并合入](#scope-integration)，负责人已批准启动 1.2 迭代。[1.2 迭代本地自验通过](#store-iteration)，待 P1-00 独立验收。[联合回归与重建核验](#iteration-check)、[1.3 两个验收点](#sep-tests)和阶段终验均未执行。阶段 0 的 S01–S09 归档与各步实测结果见[证据索引](#results)。
+**当前结论**　负责人已确认步骤 1.1 正式交付。M01–M03 已通过 [P1-00 技术验收](#p1-01-review)并[合入本地 `develop`](#p1-01-merge)。步骤 1.2 [整改](#p1-02-r01)后已获 P1-00 批准交付并[合入本地 `develop`](#p1-02-merge)。[P1-00 前置复核](#p1-03-entry)通过，负责人已[确认 D11 并批准启动 1.3](decisions.md#p1-03-start)。[D13–D26](decisions.md#sep-decisions) 已确认。旧验收只覆盖当时范围。按 [D25 最新安排](decisions.md#scope-delivery)，[1.1 迭代已验收并合入](#scope-integration)，负责人已批准启动 1.2 迭代。[1.2 迭代首次送审](#store-iteration)后，P1-00 退回 P1-02-R02。[整改复测](#p1-02-r02)完成，待独立复验。[联合回归与重建核验](#iteration-check)、[1.3 两个验收点](#sep-tests)和阶段终验均未执行。阶段 0 的 S01–S09 归档与各步实测结果见[证据索引](#results)。
 
 **通过的关键证据**　从业务 `queryId` 能追到扫描节点实际使用的列去重值数（NDV）、统计来源和采集版本，并能与该身份的原生查询结果逐行核对。只有发布成功、`SHOW STATS` 有数或执行更快，均不足以判定通过。允许优化器保留原计划。
 
@@ -666,6 +666,48 @@ python3 "$run/audit.py"
 ```
 
 **准入边界**　[本次交接](../handover/phase1/P1-02-iteration.md)未包含 M21 实际调用、M11 取消与 15 分钟限额、1.4 规划快照或 NDV。联合回归和 P1-03 两轮 T2 均须另行执行。
+
+<a id="p1-02-r02"></a>
+
+### 4.13　P1-02-R02 控制行解码与登记回执 · 20261230T021334Z-R02
+
+**申请独立复验，阻断项尚未关闭。** P1-00 在[首次送审](#store-iteration)后用内存 JDBC 结果集发现控制行纯空白会使四个存储入口抛出 `IllegalArgumentException`。本次按方案 A 先在 PostgreSQL 复现，再修改 [N19 和存储测试](../P1-02.md#r02)。P1-02-R01 保持关闭。
+
+**基线与环境**　原分支 `feature/phase1-statistics-store`，原实测 `ee76884c14403eac98805b4100144486ba615a7f` 到首次送审 `9be0705ab1e6659137c13a7247f0b06e3fae8a99` 仅六份文档。本轮 T0 以该送审提交为准。只从指定 origin 获取引用，P1-01 仍为 `45b2255bfcb8`。本地 `develop` 及共同基线 `d99a5a87a7960b05354ada93b20268c430e7178a` 未动。修复及干净实测提交 `a533cc8e3562a9c52d1265fbd71fac4bd399bc88`，之后仅更新交接文档。环境和镜像摘要见 `env`，与第 4.12 节一致。独立容器实际运行 PostgreSQL 18.7、pgJDBC 42.7.15，owner 原样执行 001、002。测试用同一受控绑定经 M03 构造 `tpch.item` 和 `tpch.other` 两个独立对象的 K。权限、时钟、对象名和行数为夹具。数据库读写、事务、锁和独立连接观测均真实，损坏更新和提交边界异常为测试注入。未执行源端 DDL。
+
+| 轮次 | 退出码 | 结果 |
+| --- | --- | --- |
+| `T0` | 0 | 八模块 33 类 605 项，600 通过，5 既有跳过。命令、用例与上次 T2 一致 |
+| `red` | 1 | 测试编译失败，`SQLException` 同时匹配 AssertJ 的异常与可迭代重载。改为断言消息，未运行用例，不能作为复现 |
+| `red-db` | 1 | 生产代码仍是原版。11 项中 4 通过、1 失败、6 错误、0 跳过。`red-db.patch` 只改测试 |
+| `T1` | 0 | 修复后 59 项全过。存储 40、迁移与恢复 3、范围键 16。补充损坏在办记录的恢复边界 |
+| `T2` | 0 | 八模块 33 类 617 项，612 通过、5 既有跳过，0 失败、0 错误。原 605 项按类、方法、参数序号、次数和状态逐项一致，新增 12 项通过 |
+| `verify` | 0 | 存储定向 `airstyle:check verify`，两类 43 项全过，Checkstyle 0 违规。`jar.log` 核对 JAR 中两份 SQL 和五个关键 class。默认配置跳过 JaCoCo、SpotBugs 和 PMD |
+| `docs`、`audit.py` | 均 0 | 文档模块核对 84 个保留标识符及 Thrift IDL。9 份 Markdown 共 2,000 处本地链接、32 段 Bash，22 个模块、88 个标识符、225 组双向映射、49 条依赖通过检查 |
+
+**修复前后**　`object_state` 的非空检查允许只含空白的字符串。原版读取活动行时直接构造 `SourceObject`，与 `isBlank()` 校验冲突。修复只在对象构造边界处理非法值，JDBC 取值异常继续按原通路处理，版本校验和 D12 时限未放宽。
+
+| 方法与参数 | 首次真实数据库结果 | 修复后在 T1、T2 和 verify 的结果 |
+| --- | --- | --- |
+| `testUnverifiableControl` 第 1–5 组 | 损坏前两键均命中。非空来源版本不匹配和空白 `data_epoch` 两组已有正确结果。`source_version` 单空格、`cluster_id` 制表符、`remote_table` 单空格均在混合批读抛 `Incomplete object` | 五组均只保留第二对象原有零行快照。原 18,000 行复核和预留好的 42 行发布均为 `UNKNOWN`。新预留抛含 `UNKNOWN` 的 `SQLException`。独立连接查原值未变、序列未前进。T2 第 2 组原批代次 38，已预留 39，拒绝后仍为 39 |
+| `testReserveWithMalformedControl`、`testInsertWithMalformedControl` | 预留异常类型错误，首次写入抛未检查异常 | 预留拒绝且不耗号。发布返回 `UNKNOWN`，独立查询无新行 |
+| `testLostReceiptWithMalformedControl` | 先提交、定向损坏、再丢回执。自动 `confirmBatch` 逸出异常 | 自动及显式复核均为 `UNKNOWN`，实际批次和代次未变。旧连接先关闭，新连接只读。T2 记录预算 4,999 → 4,994 毫秒，仅打开两条存储连接 |
+| `testMalformedControlBlocksChange`、`testMalformedPendingControl` | 失效前解码异常逸出。在办场景于修复后补测 | 失效被 `Blocked` 拒绝。选中损坏行时枚举及完成抛 SQL 异常，仅还原测试损坏字段后原操作仍在办 |
+| `testLostFinalRegistrationReceipt` 两组 | 两组已可区分，保留为回归对照 | 同一异常下，独立观测已提交为 `ACTIVE / 2 / NULL`，已回滚为 `INVALIDATING / 2 / 原操作 ID`。两组旧键均不可读，复核为 `INVALIDATED`。仅在办组经隔离、核实后恢复，迟到通知被拒。见[处理顺序](../handover/phase1/P1-02-iteration.md#receipt) |
+
+**复查范围**　原 T03、R01 全保留。同代合法冲突、旧代 `SUPERSEDED`、缺行、零与受限角色均复跑。T17–T21 覆盖重建、别名、范围、清理后迟到、失效与发布的双向屏障及登记异常。T2 中发布先取得锁时 PostgreSQL PID 256 阻塞 257，发布成功后失效。失效先取得锁时 269 阻塞 271，发布返回 `INVALIDATED`。T26–T29 复跑原测量只读复核、换源、管理器重建、迟到通知与重新启用。定向 verify 中锁等待读 910 毫秒、写 4,519 毫秒，控制锁下预留 4,511 毫秒、失效 4,510 毫秒。独立 `pg_stat_activity` 观察者确认每个新增场景结束后其他客户端为 0。本轮未重启实际集群，原数据库重启证据仍在第 4.12 节。
+
+**对照与遗留**　`compare.py` 直接读取两轮 XML，`comparison.tsv` 单列新增项。5 个跳过的方法与原因沿用[第 4.12 节](#store-iteration)的逐项说明，无新增跳过。I07 的三项 JWK 基线错误留给联合回归。M21 真实 DDL、M11 调度与限时记录、规划和 NDV 不在本轮。未执行远端 CI，无新增例外，未合入或启动 1.3。
+
+**复查入口**　`target/p1-02/20261230T021334Z-R02/` 为本地归档。各 Maven 轮次保留 `cmd`、`meta`、`exit`、`log` 和当轮生成的 XML。`delivery.txt` 给出最终送审 SHA 和差异。命令从仓库根执行，补丁用于核对，勿在交付分支重放。
+
+```bash
+run=target/p1-02/20261230T021334Z-R02
+(cd "$run" && shasum -a 256 -c SHA256SUMS)
+cat "$run/delivery.txt" "$run/compare.log" "$run/audit.log"
+for stage in T0 red red-db T1 T2 verify docs; do cat "$run/$stage/cmd"; echo; done
+grep -E 'R02 |T20-3 |T26 initial|PostgreSQL observer' "$run/T2/log"
+```
 
 <a id="final"></a>
 
