@@ -18,6 +18,7 @@ import com.google.common.collect.ImmutableList;
 import io.trino.managedstats.ManagedStatisticsScope.ObjectAlias;
 import io.trino.managedstats.ManagedStatisticsScope.ObjectVersion;
 import io.trino.managedstats.ManagedStatisticsScope.Scope;
+import io.trino.managedstats.ManagedStatisticsScope.ScopeKey;
 import io.trino.managedstats.ManagedStatisticsScope.SourceObject;
 import io.trino.managedstats.PostgresManagedStatisticsStore.ConnectionFactory;
 import io.trino.managedstats.PostgresManagedStatisticsStore.Deadline;
@@ -148,6 +149,53 @@ final class PostgresManagedStatisticsObjectStore
                     return Optional.empty();
                 }
                 return Optional.of(new ObjectVersion(scope.object(), result.getObject(1, UUID.class), result.getLong(2)));
+            }
+        }
+    }
+
+    enum Validity
+    {
+        ACTIVE,
+        INVALIDATED,
+        UNKNOWN,
+    }
+
+    static String aliasJson(ScopeKey key)
+    {
+        return JSON.writeValueAsString(List.of(key.alias()));
+    }
+
+    static Validity validity(ResultSet row, ScopeKey key)
+            throws SQLException
+    {
+        if (row.getObject("object_id") == null) {
+            // Absence is not evidence of an epoch advance, nor permission to recreate a row.
+            return Validity.UNKNOWN;
+        }
+        if (row.getLong("object_epoch") > key.version().objectEpoch() || !"ACTIVE".equals(row.getString("state"))) {
+            return Validity.INVALIDATED;
+        }
+        if (!version(row).equals(key.version()) || !row.getBoolean("registered") || !key.dataEpoch().equals(row.getString("data_epoch"))) {
+            return Validity.UNKNOWN;
+        }
+        return Validity.ACTIVE;
+    }
+
+    // Always use the caller's transaction. A separate preflight connection would leave a race
+    // between verification and the INSERT path of ON CONFLICT, especially after cleanup.
+    static Validity lockAndVerify(Connection connection, ScopeKey key, Deadline deadline)
+            throws SQLException
+    {
+        try (PreparedStatement lock = connection.prepareStatement(
+                """
+                SELECT o.*, aliases @> ?::jsonb AS registered FROM managed_stats.object_state o
+                WHERE object_id = ? FOR UPDATE
+                """)) {
+            lock.setString(1, aliasJson(key));
+            lock.setObject(2, key.version().objectId());
+            deadline.applyTo(connection);
+            try (ResultSet result = lock.executeQuery()) {
+                return result.next() ? validity(result, key) : Validity.UNKNOWN;
             }
         }
     }

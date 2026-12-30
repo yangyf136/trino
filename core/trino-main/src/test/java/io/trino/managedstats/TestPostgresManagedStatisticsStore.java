@@ -18,6 +18,8 @@ import io.airlift.log.Logger;
 import io.airlift.units.Duration;
 import io.trino.Session;
 import io.trino.connector.CatalogHandle;
+import io.trino.managedstats.ManagedStatisticsObjectManager.Change;
+import io.trino.managedstats.ManagedStatisticsObjectManager.Target;
 import io.trino.managedstats.ManagedStatisticsScope.ObjectVersion;
 import io.trino.managedstats.ManagedStatisticsScope.Scope;
 import io.trino.managedstats.ManagedStatisticsScope.ScopeKey;
@@ -94,6 +96,8 @@ public class TestPostgresManagedStatisticsStore
     private static final Instant COLLECTED = Instant.parse("2026-12-13T00:01:02.123456Z");
 
     private final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18");
+    private static final List<Target> ITEM = List.of(new Target("mysql", Optional.of("tpch"), Optional.of("item")));
+    private Authorized original;
     private ScopeKey writer;
     private PostgresManagedStatisticsStore store;
 
@@ -108,8 +112,9 @@ public class TestPostgresManagedStatisticsStore
             log.info("PostgreSQL %s, JDBC %s", connection.getMetaData().getDatabaseProductVersion(), connection.getMetaData().getDriverVersion());
             assertThat(connection.getMetaData().getDatabaseMajorVersion()).isEqualTo(18);
             statement.execute(Resources.toString(Resources.getResource("managedstats/001-row-count.sql"), UTF_8));
+            statement.execute(Resources.toString(Resources.getResource("managedstats/002-object-lifecycle.sql"), UTF_8));
         }
-        writer = key(directory, "W", "tenant-1", "version-1");
+        original = authorized(directory, "W", "tenant-1", "version-1", "mysql", "tpch", "item", "load-1", 1);
     }
 
     @AfterAll
@@ -124,8 +129,105 @@ public class TestPostgresManagedStatisticsStore
     {
         try (Connection connection = open();
                 Statement statement = connection.createStatement()) {
-            statement.execute("TRUNCATE managed_stats.current_table_stats");
+            statement.execute("TRUNCATE managed_stats.current_table_stats, managed_stats.object_state");
         }
+        writer = original.key(store.objects().register(List.of(original.scope())));
+    }
+
+    @Test
+    void testLateInsertAfterCleanup(@TempDir Path directory)
+            throws Exception
+    {
+        ScopeKey tenant = key(directory, "W", "tenant-2", "version-1");
+        Measurement delayed = measurement(10);
+        Measurement first = measurement(20);
+        Measurement other = new Measurement(store.reserveBatch(tenant), COLLECTED, 30);
+        assertThat(store.publish(first)).isEqualTo(PublishResult.PUBLISHED);
+        assertThat(store.publish(other)).isEqualTo(PublishResult.PUBLISHED);
+        Map<ScopeKey, Snapshot> before = store.readPublished(List.of(writer, tenant));
+        assertThat(before).hasSize(2);
+        Change change = beginChange();
+        assertThat(store.readPublished(List.of(writer, tenant))).isEmpty();
+        assertThat(store.confirmBatch(other)).isEqualTo(PublishResult.INVALIDATED);
+        assertThat(store.objects().cleanInvalidated(writer.version().objectId(), 1)).isOne();
+        assertThat(store.objects().cleanInvalidated(writer.version().objectId(), 1)).isOne();
+        assertThat(store.objects().cleanInvalidated(writer.version().objectId(), 1)).isZero();
+        assertThat(current()).isEmpty();
+        complete(change);
+        assertThat(store.publish(delayed)).isEqualTo(PublishResult.INVALIDATED);
+        assertThat(store.publish(first)).isEqualTo(PublishResult.INVALIDATED);
+        assertThat(store.confirmBatch(delayed)).isEqualTo(PublishResult.INVALIDATED);
+        assertThat(current()).isEmpty();
+        assertThat(before.get(writer).measurement()).isEqualTo(first);
+        assertThat(store.readPublished(List.of(writer, tenant))).isEmpty();
+        log.info("T20-1/2/5/6 load=%s old=%s change=%s delayed=%s result=INVALIDATED rows=0", writer.dataEpoch(), writer.version(), change, delayed.batch().id());
+    }
+
+    @Test
+    void testSameNameRecreated(@TempDir Path directory)
+            throws Exception
+    {
+        Measurement delayed = measurement(10);
+        assertThat(store.publish(measurement(20))).isEqualTo(PublishResult.PUBLISHED);
+        Change drop = beginChange();
+        store.objects().completeChange(drop, Map.of(writer.version().objectId(), List.of()));
+        assertThat(store.objects().resolve(original.scope())).isEmpty();
+        ObjectVersion next = store.objects().register(List.of(original.scope()));
+        assertThat(next.objectId()).isEqualTo(writer.version().objectId());
+        assertThat(next.objectEpoch()).isGreaterThan(writer.version().objectEpoch());
+        ScopeKey recreated = key(directory, "R", "tenant-1", "version-1");
+        assertThat(recreated).isNotEqualTo(writer);
+        assertThat(store.readPublished(List.of(recreated, writer))).isEmpty();
+        long last = lastGeneration();
+        assertThatThrownBy(() -> store.reserveBatch(writer)).isInstanceOf(SQLException.class).hasMessageContaining("INVALIDATED");
+        assertThat(lastGeneration()).isEqualTo(last);
+        Measurement fresh = new Measurement(store.reserveBatch(original.key(next)), COLLECTED, 0);
+        assertThat(store.publish(fresh)).isEqualTo(PublishResult.PUBLISHED);
+        assertThat(store.publish(delayed)).isEqualTo(PublishResult.INVALIDATED);
+        assertThat(store.objects().cleanInvalidated(next.objectId(), 100)).isOne();
+        assertThat(store.readPublished(List.of(writer, recreated))).containsOnlyKeys(recreated);
+        assertThat(store.readPublished(List.of(recreated)).get(recreated).measurement()).isEqualTo(fresh);
+        log.info("T17/T20-4 old=%s drop=%s new=%s late=%s active=%s rows=0", writer.version(), drop, next, delayed.batch().id(), fresh.batch().id());
+    }
+
+    @Test
+    void testControlMissing()
+            throws SQLException
+    {
+        Measurement value = measurement(20);
+        long last = lastGeneration();
+        // Remove an unreferenced registration in the isolated fixture to simulate missing evidence.
+        try (Connection observer = open(); Statement statement = observer.createStatement()) {
+            assertThat(statement.executeUpdate("DELETE FROM managed_stats.object_state")).isOne();
+        }
+        assertThatThrownBy(() -> store.reserveBatch(writer)).isInstanceOf(SQLException.class).hasMessageContaining("UNKNOWN");
+        assertThat(store.publish(value)).isEqualTo(PublishResult.UNKNOWN);
+        assertThat(store.readPublished(List.of(writer))).isEmpty();
+        assertThat(store.confirmBatch(value)).isEqualTo(PublishResult.UNKNOWN);
+        assertThat(store.objects().resolve(original.scope())).isEmpty();
+        assertThat(current()).isEmpty();
+        assertThat(lastGeneration()).isEqualTo(last);
+    }
+
+    private long lastGeneration()
+            throws SQLException
+    {
+        try (Connection observer = open(); Statement statement = observer.createStatement();
+                ResultSet result = statement.executeQuery("SELECT last_value FROM managed_stats.collection_generation")) {
+            assertThat(result.next()).isTrue();
+            return result.getLong(1);
+        }
+    }
+
+    private Change beginChange()
+    {
+        return (Change) store.objects().beginChange("cluster-1", ITEM);
+    }
+
+    private void complete(Change change)
+            throws SQLException
+    {
+        store.objects().completeChange(change, Map.of(writer.version().objectId(), List.of(original.scope())));
     }
 
     @Test
@@ -134,22 +236,26 @@ public class TestPostgresManagedStatisticsStore
     {
         try (Connection connection = open();
                 Statement statement = connection.createStatement();
-                ResultSet tables = statement.executeQuery("SELECT table_name FROM information_schema.tables WHERE table_schema = 'managed_stats'")) {
+                ResultSet tables = statement.executeQuery("SELECT table_name FROM information_schema.tables WHERE table_schema = 'managed_stats' ORDER BY table_name")) {
             assertThat(tables.next()).isTrue();
             assertThat(tables.getString(1)).isEqualTo("current_table_stats");
+            assertThat(tables.next()).isTrue();
+            assertThat(tables.getString(1)).isEqualTo("object_state");
             assertThat(tables.next()).isFalse();
         }
 
         try (Connection connection = open();
                 PreparedStatement insert = connection.prepareStatement(
                         """
-                        INSERT INTO managed_stats.current_table_stats (scope_key, generation, batch_id, collected_at, row_count)
-                        VALUES (?, nextval('managed_stats.collection_generation'), 'manual', ?, ?)
+                        INSERT INTO managed_stats.current_table_stats (scope_key, generation, batch_id, collected_at, row_count, object_id, object_epoch)
+                        VALUES (?, nextval('managed_stats.collection_generation'), 'manual', ?, ?, ?, ?)
                         RETURNING scope_key, generation, collected_at, published_at, row_count
                         """)) {
             insert.setBytes(1, writer.encoded());
             insert.setObject(2, COLLECTED.atOffset(UTC));
             insert.setLong(3, 0);
+            insert.setObject(4, writer.version().objectId());
+            insert.setLong(5, writer.version().objectEpoch());
             try (ResultSet result = insert.executeQuery()) {
                 assertThat(result.next()).isTrue();
                 assertThat(result.getBytes("scope_key")).isEqualTo(writer.encoded());
@@ -169,9 +275,11 @@ public class TestPostgresManagedStatisticsStore
         try (Connection connection = open();
                 PreparedStatement insert = connection.prepareStatement(
                         """
-                        INSERT INTO managed_stats.current_table_stats (scope_key, generation, batch_id, collected_at, row_count)
-                        VALUES (?, ?, ?, ?, ?)
+                        INSERT INTO managed_stats.current_table_stats (scope_key, generation, batch_id, collected_at, row_count, object_id, object_epoch)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         """)) {
+            insert.setObject(6, writer.version().objectId());
+            insert.setLong(7, writer.version().objectEpoch());
             List<Object> valid = List.of(writer.encoded(), 1L, "manual", COLLECTED.atOffset(UTC), 18_000L);
             for (int index = 0; index < valid.size(); index++) {
                 insert.setObject(index + 1, valid.get(index));
@@ -548,7 +656,7 @@ public class TestPostgresManagedStatisticsStore
                     """
                     CREATE ROLE stats_reader NOLOGIN;
                     GRANT USAGE ON SCHEMA managed_stats TO stats_reader;
-                    GRANT SELECT ON managed_stats.current_table_stats TO stats_reader
+                    GRANT SELECT ON managed_stats.current_table_stats, managed_stats.object_state TO stats_reader
                     """);
         }
         PostgresManagedStatisticsStore readOnly = new PostgresManagedStatisticsStore(_ -> {
@@ -679,11 +787,11 @@ public class TestPostgresManagedStatisticsStore
     }
 
     // Derive real M03 keys through the authorization path. Never construct a key from a table name alone.
-    private static ScopeKey key(Path directory, String user, String tenant, String version)
-            throws IOException
+    private ScopeKey key(Path directory, String user, String tenant, String version)
+            throws IOException, SQLException
     {
         Authorized authorized = authorized(directory, user, tenant, version, "mysql", "tpch", "item", "load-1", 1);
-        return authorized.key(new ObjectVersion(authorized.scope().object(), new UUID(0, 2), 1));
+        return authorized.key(store.objects().resolve(authorized.scope()).orElseThrow());
     }
 
     record Authorized(ManagedStatisticsScope mapping, Scope scope)

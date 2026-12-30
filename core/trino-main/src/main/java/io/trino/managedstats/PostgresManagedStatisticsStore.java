@@ -15,6 +15,7 @@ package io.trino.managedstats;
 
 import com.google.common.collect.ImmutableMap;
 import io.trino.managedstats.ManagedStatisticsScope.ScopeKey;
+import io.trino.managedstats.PostgresManagedStatisticsObjectStore.Validity;
 
 import java.nio.ByteBuffer;
 import java.sql.Connection;
@@ -34,6 +35,9 @@ import java.util.Properties;
 import java.util.UUID;
 
 import static com.google.common.base.Preconditions.checkArgument;
+import static io.trino.managedstats.PostgresManagedStatisticsObjectStore.aliasJson;
+import static io.trino.managedstats.PostgresManagedStatisticsObjectStore.lockAndVerify;
+import static io.trino.managedstats.PostgresManagedStatisticsObjectStore.validity;
 import static java.lang.Math.toIntExact;
 import static java.lang.System.nanoTime;
 import static java.sql.Connection.TRANSACTION_READ_COMMITTED;
@@ -54,8 +58,8 @@ public final class PostgresManagedStatisticsStore
     private static final String UPSERT =
             """
             INSERT INTO managed_stats.current_table_stats AS current_stats
-                (scope_key, generation, batch_id, collected_at, row_count)
-            VALUES (?, ?, ?, ?, ?)
+                (scope_key, generation, batch_id, collected_at, row_count, object_id, object_epoch)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (scope_key) DO UPDATE SET
                 generation = EXCLUDED.generation,
                 batch_id = EXCLUDED.batch_id,
@@ -63,6 +67,7 @@ public final class PostgresManagedStatisticsStore
                 published_at = EXCLUDED.published_at,
                 row_count = EXCLUDED.row_count
             WHERE current_stats.generation < EXCLUDED.generation
+                AND current_stats.object_id = EXCLUDED.object_id AND current_stats.object_epoch = EXCLUDED.object_epoch
             """;
 
     private final ConnectionFactory connections;
@@ -101,17 +106,30 @@ public final class PostgresManagedStatisticsStore
     {
         requireNonNull(key, "key is null");
         Deadline deadline = Deadline.after(WRITE_TIMEOUT);
-        try (Connection connection = connections.open(deadline.remainingMillis());
-                PreparedStatement statement = connection.prepareStatement("SELECT nextval('managed_stats.collection_generation')")) {
+        try (Connection connection = connections.open(deadline.remainingMillis())) {
             deadline.applyTo(connection);
-            try (ResultSet result = statement.executeQuery()) {
-                if (!result.next()) {
-                    throw new SQLException("Missing statistics generation");
-                }
-                long generation = result.getLong(1);
-                deadline.remainingMillis();
-                return new Batch(key, generation, generation + ":" + UUID.randomUUID());
+            connection.setTransactionIsolation(TRANSACTION_READ_COMMITTED);
+            connection.setAutoCommit(false);
+            // Lock before nextval: an obsolete plan must not get a new generation or a new binding.
+            Validity validity = lockAndVerify(connection, key, deadline);
+            if (validity != Validity.ACTIVE) {
+                throw new SQLException("Cannot reserve statistics batch: " + validity);
             }
+            Batch batch;
+            try (PreparedStatement statement = connection.prepareStatement("SELECT nextval('managed_stats.collection_generation')")) {
+                deadline.applyTo(connection);
+                try (ResultSet result = statement.executeQuery()) {
+                    if (!result.next()) {
+                        throw new SQLException("Missing statistics generation");
+                    }
+                    long generation = result.getLong(1);
+                    batch = new Batch(key, generation, generation + ":" + UUID.randomUUID());
+                }
+            }
+            deadline.applyTo(connection);
+            connection.commit();
+            deadline.remainingMillis();
+            return batch;
         }
     }
 
@@ -126,10 +144,16 @@ public final class PostgresManagedStatisticsStore
             connection.setTransactionIsolation(TRANSACTION_READ_COMMITTED);
             connection.setAutoCommit(false);
             try {
+                Validity validity = lockAndVerify(connection, measurement.batch().key(), deadline);
+                if (validity != Validity.ACTIVE) {
+                    deadline.applyTo(connection);
+                    connection.rollback();
+                    return validity == Validity.INVALIDATED ? PublishResult.INVALIDATED : PublishResult.UNKNOWN;
+                }
                 if (!write(connection, measurement, deadline)) {
                     // ON CONFLICT locked the row, including when its WHERE condition was false.
                     // Classify while that lock is held, then release it without updating published_at.
-                    Optional<Measurement> current = current(connection, measurement.batch().key(), deadline);
+                    View current = current(connection, measurement.batch().key(), deadline);
                     PublishResult result = classify(measurement, current, PublishResult.DUPLICATE);
                     deadline.applyTo(connection);
                     connection.rollback();
@@ -174,7 +198,7 @@ public final class PostgresManagedStatisticsStore
     private PublishResult confirmBatch(Measurement measurement, Deadline deadline)
             throws SQLException
     {
-        Optional<Measurement> current;
+        View current;
         try (Connection connection = connections.open(deadline.remainingMillis())) {
             current = current(connection, measurement.batch().key(), deadline);
         }
@@ -184,9 +208,13 @@ public final class PostgresManagedStatisticsStore
         return classify(measurement, current, PublishResult.PUBLISHED);
     }
 
-    private static PublishResult classify(Measurement attempted, Optional<Measurement> current, PublishResult match)
+    private static PublishResult classify(Measurement attempted, View view, PublishResult match)
             throws SQLException
     {
+        if (view.validity() == Validity.INVALIDATED) {
+            return PublishResult.INVALIDATED;
+        }
+        Optional<Measurement> current = view.snapshot().map(Snapshot::measurement);
         // An older row or a miss cannot disprove an in-flight commit. A newer row says
         // nothing about whether this batch was once current, only that it must not be replayed.
         if (current.isEmpty() || current.get().batch().generation() < attempted.batch().generation()) {
@@ -201,11 +229,10 @@ public final class PostgresManagedStatisticsStore
         return match;
     }
 
-    private static Optional<Measurement> current(Connection connection, ScopeKey key, Deadline deadline)
+    private static View current(Connection connection, ScopeKey key, Deadline deadline)
             throws SQLException
     {
-        Map<ScopeKey, Snapshot> snapshots = read(connection, Map.of(ByteBuffer.wrap(key.encoded()), key), deadline);
-        return Optional.ofNullable(snapshots.get(key)).map(Snapshot::measurement);
+        return read(connection, Map.of(ByteBuffer.wrap(key.encoded()), key), deadline).get(key);
     }
 
     public Map<ScopeKey, Snapshot> readPublished(Collection<ScopeKey> keys)
@@ -236,37 +263,50 @@ public final class PostgresManagedStatisticsStore
             requested.putIfAbsent(ByteBuffer.wrap(key.encoded()), key);
         }
         try (Connection connection = connections.open(deadline.remainingMillis())) {
-            return read(connection, requested, deadline);
+            ImmutableMap.Builder<ScopeKey, Snapshot> snapshots = ImmutableMap.builder();
+            read(connection, requested, deadline).forEach((key, view) -> view.snapshot().ifPresent(snapshot -> snapshots.put(key, snapshot)));
+            Map<ScopeKey, Snapshot> result = snapshots.buildOrThrow();
+            deadline.remainingMillis();
+            return result;
         }
     }
 
-    private static Map<ScopeKey, Snapshot> read(Connection connection, Map<ByteBuffer, ScopeKey> requested, Deadline deadline)
+    private record View(Validity validity, Optional<Snapshot> snapshot) {}
+
+    private static Map<ScopeKey, View> read(Connection connection, Map<ByteBuffer, ScopeKey> requested, Deadline deadline)
             throws SQLException
     {
+        // Start with the requested keys so that even after cleanup we can distinguish a
+        // confirmed invalidation from missing control evidence. Both joins see one snapshot.
         String sql =
                 """
-                SELECT scope_key, generation, batch_id, collected_at, published_at, row_count
-                FROM managed_stats.current_table_stats WHERE scope_key IN (%s)
-                """.formatted(String.join(", ", nCopies(requested.size(), "?")));
-        ImmutableMap.Builder<ScopeKey, Snapshot> snapshots = ImmutableMap.builder();
+                SELECT r.scope_key, o.*, o.aliases @> r.alias AS registered,
+                       s.generation, s.batch_id, s.collected_at, s.published_at, s.row_count
+                FROM (VALUES %s) AS r(scope_key, object_id, alias)
+                LEFT JOIN managed_stats.object_state o ON o.object_id = r.object_id
+                LEFT JOIN managed_stats.current_table_stats s ON s.scope_key = r.scope_key
+                    AND s.object_id = o.object_id AND s.object_epoch = o.object_epoch AND o.state = 'ACTIVE'
+                """.formatted(String.join(", ", nCopies(requested.size(), "(?::bytea, ?::uuid, ?::jsonb)")));
+        ImmutableMap.Builder<ScopeKey, View> views = ImmutableMap.builder();
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             int index = 1;
-            for (ByteBuffer key : requested.keySet()) {
-                statement.setBytes(index++, key.array());
+            for (Map.Entry<ByteBuffer, ScopeKey> entry : requested.entrySet()) {
+                statement.setBytes(index++, entry.getKey().array());
+                statement.setObject(index++, entry.getValue().version().objectId());
+                statement.setString(index++, aliasJson(entry.getValue()));
             }
             deadline.applyTo(connection);
             try (ResultSet result = statement.executeQuery()) {
                 while (result.next()) {
                     deadline.remainingMillis();
                     ScopeKey key = requested.get(ByteBuffer.wrap(result.getBytes("scope_key")));
-                    if (key != null) {
-                        decode(key, result).ifPresent(snapshot -> snapshots.put(key, snapshot));
-                    }
+                    Validity validity = validity(result, key);
+                    views.put(key, new View(validity, validity == Validity.ACTIVE ? decode(key, result) : Optional.empty()));
                 }
             }
         }
         deadline.remainingMillis();
-        return snapshots.buildOrThrow();
+        return views.buildOrThrow();
     }
 
     private static Optional<Snapshot> decode(ScopeKey key, ResultSet result)
@@ -302,6 +342,8 @@ public final class PostgresManagedStatisticsStore
             statement.setString(3, batch.id());
             statement.setObject(4, measurement.collectedAt().atOffset(UTC));
             statement.setLong(5, measurement.rowCount());
+            statement.setObject(6, batch.key().version().objectId());
+            statement.setLong(7, batch.key().version().objectEpoch());
             deadline.applyTo(connection);
             return statement.executeUpdate() == 1;
         }
@@ -351,6 +393,7 @@ public final class PostgresManagedStatisticsStore
         PUBLISHED,
         DUPLICATE,
         SUPERSEDED,
+        INVALIDATED,
         UNKNOWN,
     }
 
