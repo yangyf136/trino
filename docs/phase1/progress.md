@@ -2,9 +2,9 @@
 
 [技术设计](design-v1.md) · [工程实施](implementation.md) · **研发进度** · [技术决策](decisions.md) · [测试验收](acceptance.md) · [编号规范](implementation.md#numbering)
 
-**当前进度 · 2026-12-30**　1.1、1.2 原交付保留。[D25 调整](decisions.md#iteration-order)已纳入 `7263aabe2246`。P1-01 已完成[身份及 K V2 本地自验](acceptance.md#p1-01-iteration)，正在等待独立验收。P1-02 本轮未启动。P1-03 待统一合入并复验后重建。1.4、1.5 和终验未启动。
+**当前进度 · 2026-12-30**　1.1、1.2 原交付保留。P1-01 本轮迭代已通过[独立验收并合入本地 `develop`](acceptance.md#scope-integration)。负责人已[批准 P1-02 启动](decisions.md#scope-delivery)，P1-00 在[首次送审](acceptance.md#store-iteration)后退回 P1-02-R02。[整改和本地复测](acceptance.md#p1-02-r02)完成，待 P1-00 独立复验。P1-03 仍待 1.2 合入及联合复验，1.4、1.5 和独立终验未启动。
 
-**下一项**　P1-00 按[本轮交接](../handover/phase1/P1-01-iteration.md)核查实测树、K 样例和 3 个与基线一致的 JWK 错误。负责人确认后固定交付 SHA，按[第 7.1 节](implementation.md#branch-order)安排 P1-02。
+**下一项**　P1-00 复核[独立交接](../handover/phase1/P1-02-iteration.md)和[整改映射](../P1-02.md#r02)。负责人确认后另审合入、CI 和联合回归。保留现有分支，不启动 1.3。
 
 **2026-12-28 集成进度**　步骤 1.1、1.2 已合入本地 `develop`。负责人确认 P1-00 已批准 P1-02 交付，[P1-02-R01 已关闭](acceptance.md#p1-02-merge)。[交接记录](../handover/phase1/P1-02.md)保留重放前后的提交映射。
 
@@ -34,7 +34,7 @@
 
 ## 1　模块台账
 
-直接依赖只列实际消费的前置成果。表中 M01–M07 的提交和完成状态限原范围，代码与测试列同时索引本轮需要复验或调整的落点。新增工作另记在[增量台账](#delta)。步骤列表示负责交付的分支，工程顺序另有统一合入与分支重建条件。M08 的第一部分只提供注册及开关，M21 依赖这部分，完整入口在第二验收点交付。M12 可先用夹具验证，正式准入须看 1.3 真实发布。
+直接依赖只列实际消费的前置成果。表中 M01–M07 的提交和完成状态限原范围，代码与测试列同时索引本轮需要复验或调整的落点。新增工作另记在[增量台账](#delta)。步骤列表示负责交付的分支，工程顺序另有分步合入与分支重建条件。M08 的第一部分只提供注册及开关，M21 依赖这部分，完整入口在第二验收点交付。M12 可先用夹具验证，正式准入须看 1.3 真实发布。
 
 点击模块看设计，点击依赖看前置状态。N、C、R、T 链接到[代码映射](design-v1.md#mapping)。后两列只记录真实研发状态和提交，不填建议分支名或基线提交。
 
@@ -43,13 +43,13 @@
 | 1.1 | <a id="p-m01"></a>[M01 统计对象与范围](design-v1.md#m01) | [0.1](acceptance.md#baseline) | 分辨基础表、远端身份和列绑定 | [N01](design-v1.md#n01) [N02](design-v1.md#n02) [N15](design-v1.md#n15) [C01](design-v1.md#c01) [C02](design-v1.md#c02) [C23](design-v1.md#c23) [R01](design-v1.md#r01) | [T01](design-v1.md#t01) [T27](design-v1.md#t27) | 已完成（原范围） | `fc583768f890`、`8e486712701f`、`e02c9f2d11a8` |
 | 1.1 | <a id="p-m02"></a>[M02 管理员权限映射](design-v1.md#m02) | [0.1](acceptance.md#baseline) | 从受控身份解析有效范围 | [N03](design-v1.md#n03) [N04](design-v1.md#n04) [N16](design-v1.md#n16) [N23](design-v1.md#n23) [C25](design-v1.md#c25) | [T02](design-v1.md#t02) [T15](design-v1.md#t15) [T16](design-v1.md#t16) | 已完成（原范围） | `bf409638d9af`、`8e486712701f` |
 | 1.1 | <a id="p-m03"></a>[M03 复用资格与缓存键](design-v1.md#m03) | [M01](#p-m01)、[M02](#p-m02) | 生成共享键或明确拒用原因 | [N03](design-v1.md#n03) [N15](design-v1.md#n15) [C23](design-v1.md#c23) [R02](design-v1.md#r02) | [T02](design-v1.md#t02) [T15](design-v1.md#t15) [T27](design-v1.md#t27) | 已完成（原范围） | `3a93ba63d419`、`8e486712701f` |
-| 1.1 | <a id="p-m19"></a>[M19 可信源端身份](design-v1.md#m19) | [M01](#p-m01)、[M02](#p-m02)、[M03](#p-m03) | 固定来源绑定、拒绝代理和实际 JDBC 连接核验 | [N02](design-v1.md#n02) [N03](design-v1.md#n03) [N08](design-v1.md#n08) [N14](design-v1.md#n14) [N15](design-v1.md#n15) [N16](design-v1.md#n16) [N23](design-v1.md#n23) [C05](design-v1.md#c05) [C21](design-v1.md#c21) [C22](design-v1.md#c22) [C23](design-v1.md#c23) [C25](design-v1.md#c25) | [T01](design-v1.md#t01) [T02](design-v1.md#t02) [T13](design-v1.md#t13) [T15](design-v1.md#t15) [T16](design-v1.md#t16) [T23](design-v1.md#t23) [T24](design-v1.md#t24) [T27](design-v1.md#t27) [T30](design-v1.md#t30) | 待验收 | [7 次提交](../P1-01.md#iteration) |
-| 1.2 | <a id="p-m04"></a>[M04 最小存储模型](design-v1.md#m04) | [M03](#p-m03) | 表达一个可回读的行数版本 | [N05](design-v1.md#n05) [N06](design-v1.md#n06) [N18](design-v1.md#n18) [C03](design-v1.md#c03) | [T03](design-v1.md#t03) | 已完成（原范围） | `1bb8d2b35538`、`0d0621bce718` |
-| 1.2 | <a id="p-m05"></a>[M05 原子发布与回滚](design-v1.md#m05) | [M04](#p-m04) | 让读者只看到完整提交 | [N06](design-v1.md#n06) [N19](design-v1.md#n19) | [T03](design-v1.md#t03) [T20](design-v1.md#t20) | 已完成（原范围） | `0d0621bce718`、`5b57df023d00` |
-| 1.2 | <a id="p-m06"></a>[M06 幂等与乱序保护](design-v1.md#m06) | [M05](#p-m05) | 重试不重复生效，旧批次不覆盖新批次 | [N06](design-v1.md#n06) [N19](design-v1.md#n19) | [T03](design-v1.md#t03) [T20](design-v1.md#t20) [T26](design-v1.md#t26) | 已完成（原范围） | `144620e17b58`、`5b57df023d00`、`3d5385a8249b` |
-| 1.2 | <a id="p-m07"></a>[M07 已发布版本读取](design-v1.md#m07) | [M04](#p-m04)、[M05](#p-m05) | 按完整范围键批量回读 | [N06](design-v1.md#n06) [N19](design-v1.md#n19) | [T03](design-v1.md#t03) [T20](design-v1.md#t20) [T26](design-v1.md#t26) | 已完成（原范围） | `5b57df023d00`、`3d5385a8249b` |
-| 1.2 | <a id="p-m20"></a>[M20 对象生命周期](design-v1.md#m20) | [M03](#p-m03)、[M04](#p-m04)、[M19](#p-m19) | 持久化对象状态、换代与隔离恢复 | [N03](design-v1.md#n03) [N05](design-v1.md#n05) [N17](design-v1.md#n17) [N18](design-v1.md#n18) [N19](design-v1.md#n19) | [T03](design-v1.md#t03) [T17](design-v1.md#t17) [T18](design-v1.md#t18) [T19](design-v1.md#t19) [T20](design-v1.md#t20) [T21](design-v1.md#t21) [T27](design-v1.md#t27) [T28](design-v1.md#t28) [T29](design-v1.md#t29) | 未开始 | — |
-| 1.2 | <a id="p-m22"></a>[M22 对象并发保护](design-v1.md#m22) | [M05](#p-m05)、[M06](#p-m06)、[M07](#p-m07)、[M20](#p-m20) | 预留、同事务校验、受保护批读与提交复核 | [N03](design-v1.md#n03) [N06](design-v1.md#n06) [N17](design-v1.md#n17) [N19](design-v1.md#n19) | [T03](design-v1.md#t03) [T17](design-v1.md#t17) [T20](design-v1.md#t20) [T21](design-v1.md#t21) [T26](design-v1.md#t26) [T28](design-v1.md#t28) | 未开始 | — |
+| 1.1 | <a id="p-m19"></a>[M19 可信源端身份](design-v1.md#m19) | [M01](#p-m01)、[M02](#p-m02)、[M03](#p-m03) | 固定来源绑定、拒绝代理和实际 JDBC 连接核验 | [N02](design-v1.md#n02) [N03](design-v1.md#n03) [N08](design-v1.md#n08) [N14](design-v1.md#n14) [N15](design-v1.md#n15) [N16](design-v1.md#n16) [N23](design-v1.md#n23) [C05](design-v1.md#c05) [C21](design-v1.md#c21) [C22](design-v1.md#c22) [C23](design-v1.md#c23) [C25](design-v1.md#c25) | [T01](design-v1.md#t01) [T02](design-v1.md#t02) [T13](design-v1.md#t13) [T15](design-v1.md#t15) [T16](design-v1.md#t16) [T23](design-v1.md#t23) [T24](design-v1.md#t24) [T27](design-v1.md#t27) [T30](design-v1.md#t30) | 已完成 | [7 次提交](../P1-01.md#iteration) |
+| 1.2 | <a id="p-m04"></a>[M04 最小存储模型](design-v1.md#m04) | [M03](#p-m03) | 表达一个可回读的行数版本 | [N05](design-v1.md#n05) [N06](design-v1.md#n06) [N18](design-v1.md#n18) [C03](design-v1.md#c03) | [T03](design-v1.md#t03) | 待验收（R02 复验） | 原版 `1bb8d2b35538`、`0d0621bce718`。本轮 `721be144a67a`、`021b034ee12a` |
+| 1.2 | <a id="p-m05"></a>[M05 原子发布与回滚](design-v1.md#m05) | [M04](#p-m04) | 让读者只看到完整提交 | [N06](design-v1.md#n06) [N19](design-v1.md#n19) | [T03](design-v1.md#t03) [T20](design-v1.md#t20) | 待验收（R02 复验） | 原版 `0d0621bce718`、`5b57df023d00`。本轮 `021b034ee12a`、`ee76884c1440`、`a533cc8e3562` |
+| 1.2 | <a id="p-m06"></a>[M06 幂等与乱序保护](design-v1.md#m06) | [M05](#p-m05) | 重试不重复生效，旧批次不覆盖新批次 | [N06](design-v1.md#n06) [N19](design-v1.md#n19) | [T03](design-v1.md#t03) [T20](design-v1.md#t20) [T26](design-v1.md#t26) | 待验收（R02 复验） | 原版 `144620e17b58`、`5b57df023d00`、`3d5385a8249b`。本轮 `021b034ee12a`、`ee76884c1440`、`a533cc8e3562` |
+| 1.2 | <a id="p-m07"></a>[M07 已发布版本读取](design-v1.md#m07) | [M04](#p-m04)、[M05](#p-m05) | 按完整范围键批量回读 | [N06](design-v1.md#n06) [N19](design-v1.md#n19) | [T03](design-v1.md#t03) [T20](design-v1.md#t20) [T26](design-v1.md#t26) | 待验收（R02 复验） | 原版 `5b57df023d00`、`3d5385a8249b`。本轮 `021b034ee12a`、`ee76884c1440`、`a533cc8e3562` |
+| 1.2 | <a id="p-m20"></a>[M20 对象生命周期](design-v1.md#m20) | [M03](#p-m03)、[M04](#p-m04)、[M19](#p-m19) | 持久化对象状态、换代与隔离恢复 | [N03](design-v1.md#n03) [N05](design-v1.md#n05) [N17](design-v1.md#n17) [N18](design-v1.md#n18) [N19](design-v1.md#n19) | [T03](design-v1.md#t03) [T17](design-v1.md#t17) [T18](design-v1.md#t18) [T19](design-v1.md#t19) [T20](design-v1.md#t20) [T21](design-v1.md#t21) [T27](design-v1.md#t27) [T28](design-v1.md#t28) [T29](design-v1.md#t29) | 待验收（R02 复验） | 本轮 `721be144a67a`、`f712e725926e`、`8c62b80279b5`、`ee76884c1440`、`a533cc8e3562` |
+| 1.2 | <a id="p-m22"></a>[M22 对象并发保护](design-v1.md#m22) | [M05](#p-m05)、[M06](#p-m06)、[M07](#p-m07)、[M20](#p-m20) | 预留、同事务校验、受保护批读与提交复核 | [N03](design-v1.md#n03) [N06](design-v1.md#n06) [N17](design-v1.md#n17) [N19](design-v1.md#n19) | [T03](design-v1.md#t03) [T17](design-v1.md#t17) [T20](design-v1.md#t20) [T21](design-v1.md#t21) [T26](design-v1.md#t26) [T28](design-v1.md#t28) | 待验收（R02 复验） | 本轮 `021b034ee12a`、`8c62b80279b5`、`ee76884c1440`、`a533cc8e3562` |
 | 1.3 | <a id="p-m08"></a>[M08 表过程与开关](design-v1.md#m08) | [M01](#p-m01)、[M19](#p-m19) | 先完成双层开关和插件装配，第二验收点接入实验参数 | [N02](design-v1.md#n02) [N04](design-v1.md#n04) [N07](design-v1.md#n07)（停用） [N08](design-v1.md#n08) [N12](design-v1.md#n12) [N13](design-v1.md#n13) [N14](design-v1.md#n14) [C04](design-v1.md#c04) [C05](design-v1.md#c05) [C09](design-v1.md#c09) [C12](design-v1.md#c12) [C13](design-v1.md#c13) [C14](design-v1.md#c14) [R03](design-v1.md#r03) | [T04](design-v1.md#t04) [T11](design-v1.md#t11) [T12](design-v1.md#t12) [T13](design-v1.md#t13) [T14](design-v1.md#t14) [T22](design-v1.md#t22) [T29](design-v1.md#t29) | 未开始 | — |
 | 1.3 | <a id="p-m21"></a>[M21 集群内 DDL](design-v1.md#m21) | [M01](#p-m01)、[M08](#p-m08)、[M20](#p-m20) | 受管变更前失效、结果核对和重启恢复 | [N17](design-v1.md#n17) [N19](design-v1.md#n19) [N20](design-v1.md#n20) [C09](design-v1.md#c09) [C20](design-v1.md#c20) | [T11](design-v1.md#t11) [T17](design-v1.md#t17) [T18](design-v1.md#t18) [T19](design-v1.md#t19) [T20](design-v1.md#t20) [T21](design-v1.md#t21) [T27](design-v1.md#t27) [T28](design-v1.md#t28) [T29](design-v1.md#t29) | 未开始 | — |
 | 1.3 | <a id="p-m09"></a>[M09 维护准入](design-v1.md#m09) | [M03](#p-m03)、[M08](#p-m08)、[M19](#p-m19) | 过程授权、全列读取、INSERT、维护资格、事务与绑定 | [N02](design-v1.md#n02) [N03](design-v1.md#n03) [N15](design-v1.md#n15) [C03](design-v1.md#c03) [C06](design-v1.md#c06) [C13](design-v1.md#c13) [C14](design-v1.md#c14) [R04](design-v1.md#r04) | [T05](design-v1.md#t05) [T13](design-v1.md#t13) [T15](design-v1.md#t15) [T16](design-v1.md#t16) [T22](design-v1.md#t22) | 未开始 | — |
@@ -69,14 +69,14 @@
 
 <a id="delta"></a>
 
-### 1.1　两项迭代、统一集成与 P1-03 验收
+### 1.1　两项迭代、分步合入与 P1-03 验收
 
 | 顺序与责任 | 范围及输入 | 输出及证据 | 当前状态 | 本轮实际提交 |
 | --- | --- | --- | --- | --- |
-| 1 · P1-01 | 在 `feature/phase1-statistics-scope` 迭代 M01–M03，新增 [M19](#p-m19) | 可信绑定、拒用结果、K 版本及样例、真实连接与回归。负责人确认交付后固定提交，暂不合入 | 待验收 | [7 个代码提交、34 个 Java 文件](../P1-01.md#iteration) · [提请独立验收](acceptance.md#p1-01-review-request) |
-| 2 · P1-02 | 在 `feature/phase1-statistics-store` 接收上项提交，迭代 M04–M07，新增 [M20](#p-m20)、[M22](#p-m22) | 对象状态、同事务发布、读取复核、迁移回退与并发证据。单列相对 P1-01 的增量 | 待 P1-01 交付确认 | — |
-| 3 · P1-00 | 两项交付及验收均确认后统一报批 | 先 P1-01 后 P1-02，分别登记 `develop` 合入提交、CI 或授权及[联合回归](acceptance.md#iteration-check) | 待两项交付 | — |
-| 4 · P1-00 / P1-03 | 核实两项合入、复验及旧分支工作已保留 | 从最新 `develop` 重建 `feature/phase1-mysql-analyze`，记录旧尖端、新起点和空差异 | 待统一集成 | — |
+| 1 · P1-01 | 在 `feature/phase1-statistics-scope` 迭代 M01–M03，新增 [M19](#p-m19) | 可信绑定、拒用结果、K 版本及样例、真实连接与回归。负责人已确认交付并批准合入 | 已集成 | [7 个代码提交、34 个 Java 文件](../P1-01.md#iteration) · [合入 `d99a5a87a796`](acceptance.md#scope-integration) |
+| 2 · P1-02 | 在 `feature/phase1-statistics-store` 从合入点 `d99a5a87a796` 开始，迭代 M04–M07，新增 [M20](#p-m20)、[M22](#p-m22) | 对象状态、同事务发布、读取复核、迁移回退与并发证据。按 merge-base 单列存储增量 | 待验收（R02 复验） | [原五笔](../P1-02.md#iteration)及 [R02](../P1-02.md#r02) |
+| 3 · P1-00 | 审查 P1-02 本轮交付 | 确认后另行报批合入 `develop`，核对 CI 或授权及[联合回归](acceptance.md#iteration-check) | 待独立复核 | — |
+| 4 · P1-00 / P1-03 | 核实两项合入、复验及旧分支工作已保留 | 从最新 `develop` 重建 `feature/phase1-mysql-analyze`，记录旧尖端、新起点和空差异 | 待 1.2 合入及联合复验 | — |
 | 5 · P1-03 第一验收点 | 新分支 [M08](#p-m08) 注册及开关、[M21](#p-m21) | 联调身份、存储、真实 DDL 与恢复。[首轮 T2](acceptance.md#sep-tests) 后交 P1-00 复核，负责人确认才可继续 | 待分支重建及准入复核 | — |
 | 6 · P1-03 第二验收点 | 第一验收点确认后 → M08 参数、M09–M11 | 真实 MySQL 采集、原事务提交后发布、异常与资源证据、第二轮 T2 和完整映射 | 未开始 | — |
 
@@ -95,9 +95,9 @@
 | 文档基线 · P1-00 | 已集成 | `feature/phase1-docs-baseline` · `d9cc3d25d317` | 原始 `ba9150705165`，恢复 `de89d841e17c` | [本地核验](acceptance.md#results)，远端 CI 获单次例外 | P1-00-01、恢复原历史及本地合入已批准 | `b7e30ef33426` | I04 已关闭，已清理合并后的临时分支 |
 | 1.1 · P1-01 | 已集成 | `feature/phase1-statistics-scope` · `9ed3a8c66a7c` | [5 次代码、2 次文档提交](implementation.md#p1-01-handoff)，截至 `97573d417558` | [P1-00 技术验收通过](acceptance.md#p1-01-review)。[本地 T2](acceptance.md#p1-01-tests) 504 通过、5 既有跳过，CI 按授权跳过 | [已确认正式交付](decisions.md#p1-01-delivery)，已批准本地合入并保留功能分支 | `d0d3d47affdd` | T03 验证真实回读，M08 补测装配，I03 留存关闭时零访问证据 |
 | 1.2 · P1-02 | 已集成 | `feature/phase1-statistics-store` · 重放基线 `0b8d849b7df4` | [5 次代码、4 次文档提交](../handover/phase1/P1-02.md#commits)，截至 `58a455619da3` | [T2](acceptance.md#p1-02-merge) 521 通过、5 既有跳过。T03 17 项通过，未执行远端 CI | [已批准交付及本地合入](decisions.md#p1-02-delivery)，保留功能分支 | [合入提交](acceptance.md#p1-02-merge) `368a4a0c39ac` | [P1-02-R01](acceptance.md#p1-02-r01) 已关闭，真实装配后补验 I03 |
-| 1.1 迭代 · P1-01 | 待验收 | `feature/phase1-statistics-scope` · `7263aabe2246` | [实测 `4fa80d9a0791`](../handover/phase1/P1-01-iteration.md)，摘要快照 `210b1d0f8cab`，送审补充仅涉及文档，待固定交付 SHA | [T2 586 通过、5 既有跳过，另有 3 个既有 JWK 错误](acceptance.md#p1-01-iteration)，未运行远端 CI | 待 P1-00 复核及负责人确认 | — | 确认后交 P1-02，暂不合入 |
-| 1.2 迭代 · P1-02 | 待上游交付 | `feature/phase1-statistics-store` · 起点待核 | — | [待验](acceptance.md#sep-tests) | — | — | 两项完成后统一报批合入 |
-| 1.3 · P1-03 | 原启动已批，待重建 | [旧分支记录](#p1-03-base) · 新起点待核 | — | [旧范围复核](acceptance.md#p1-03-entry)，[两轮 T2 待验](acceptance.md#sep-tests) | D11、[D25 更新](decisions.md#iteration-order) | — | [统一集成与准入核验](#delta) |
+| 1.1 迭代 · P1-01 | 已集成 | `feature/phase1-statistics-scope` · `7263aabe2246` | [实测 `4fa80d9a0791`，交付 `45b2255bfcb8`](../handover/phase1/P1-01-iteration.md) | [独立复核通过](acceptance.md#scope-integration)，本地 CI 例外 | [交付与合入已确认](decisions.md#scope-delivery) | `d99a5a87a796` | I07 的 JWK 问题保留，未推送本次合入 |
+| 1.2 迭代 · P1-02 | 待验收（R02 复验） | `feature/phase1-statistics-store` · merge-base `d99a5a87a796`，起点 `8ac6047003ad` | [原五笔](../P1-02.md#iteration)，[整改](../P1-02.md#r02) `a533cc8e3562` | [原实测](acceptance.md#store-iteration)与 [R02 复测](acceptance.md#p1-02-r02) | [启动批准](decisions.md#scope-delivery)，R02 按方案 A 整改，未确认交付 | 未合入 | [独立送审](../handover/phase1/P1-02-iteration.md)，保留 I07，I08 待真实 DDL 联调 |
+| 1.3 · P1-03 | 原启动已批，待重建 | [旧分支记录](#p1-03-base) · 新起点待核 | — | [旧范围复核](acceptance.md#p1-03-entry)，[两轮 T2 待验](acceptance.md#sep-tests) | D11、[D25 更新](decisions.md#scope-delivery) | — | [联合复验与准入核验](#delta) |
 | 1.4 · P1-04 | 未启动 | — | — | — | — | — | 先复核 D17 证据，按 D26 做项目选源。核对 1.3 合入及 [D12](decisions.md#d12-planning)，按[验收手册 3.5](acceptance.md#planning-reads)实测，参数待定 |
 | 1.5 · P1-05 | 未启动 | — | — | — | — | — | 核对 1.4 合入及真实缺项 |
 | 终验 · P1-06 | 未启动 | — | — | — | — | — | 五步集成后核对 [A01–A20](acceptance.md#final) |
@@ -114,7 +114,7 @@
 | `feature/phase1-statistics-store` | `58a455619da3` | 0 / 6 |
 | `feature/phase1-mysql-analyze` | `757d06a7137f` | 0 / 1 |
 
-**新 P1-03 起点**　待两项迭代统一集成后据实登记。复用 Q5 的分支名，SQL 入口沿用 D13。
+**新 P1-03 起点**　待 1.2 合入并完成联合复验后据实登记。复用 Q5 的分支名，SQL 入口沿用 D13。
 
 **历史复核**　原文档分支在三分支对齐时转为备份。删除备份前已导出 Git bundle。恢复时按负责人批准保留原提交历史。`git merge-base --is-ancestor ba9150705165 b7e30ef33426` 成功，`git diff --stat d9cc3d25d317 b7e30ef33426` 仅含 10 个文件、1,717 行新增。阶段 0 的三份本地文件与 `docs/phase1-dev.md` 均与 `ed8af308a9d6` 一致。
 
@@ -130,10 +130,11 @@
 | I04 | 文档交接 | 合入点已核验全部 10 个文件和 669 处阶段 1 本地链接。同步上游后三处行号漂移，本轮按符号复核 [C02](design-v1.md#c02)、[C03](design-v1.md#c03)、[R06](design-v1.md#r06) | 已关闭。总体设计与需求中的 18 处跨仓库引用仍需同级 Presto 源码 |
 | I05 | 容器测试 | 最初未找到 Docker socket。负责人启动服务后，经授权核验 Docker 29.10.1，并运行 MySQL 8.0.41 原生统计测试 | 已关闭，见 [T0-04](acceptance.md#prep-t0)。此容器未重建阶段 0 的 `item` 数据 |
 | I06 | 存储操作超时 | M07 首轮仅靠 JDBC 网络超时，持锁时读写超过 1 秒和 5 秒。P1-02 增加服务端语句时限及清理余量 | [D12 复测及 T2](acceptance.md#p1-02-results)在本机通过。本地问题已关闭，[查询保护原则](decisions.md#d12-planning)已确认，参数留待 1.4 实测 |
-| I07 | P1-01 身份与来源迭代 | [独立自验](acceptance.md#p1-01-iteration)已覆盖真实连接、两段代理、撤权及 TASK 换源拒绝。完整安全类有 3 个基线同现错误 | P1-00 比对 `auth-control` 与 `T2-security`，判定对验收的影响，根因待查。P1-03 补真实表过程的 T15、T16、T24、T27、T30 和关闭零访问证据 |
-| I08 | P1-02 失效和发布竞态 | 当前表删除后迟到 UPSERT 仍可能插入。需控制记录及原子检查 | P1-02 完成 M20、M22，P1-03 接入 M21，按 [T20](acceptance.md#ddl-races) 等复验，待验 |
+| I07 | P1-01 身份与来源迭代 | [独立自验](acceptance.md#p1-01-iteration)已覆盖真实连接、两段代理、撤权及 TASK 换源拒绝。完整安全类有 3 个基线同现错误 | [P1-00 已复核](acceptance.md#scope-integration)，三项 JWK 错误不阻断本轮，根因待查，联合回归时复测。P1-03 补真实表过程的 T15、T16、T24、T27、T30 和关闭零访问证据 |
+| I08 | P1-02 失效和发布竞态 | [原实现复现及存储复测](acceptance.md#store-iteration)。旧行清理后迟到批次被拒，双向锁竞争和隔离恢复已验证 | P1-00 结合 [R02](acceptance.md#p1-02-r02) 复验 M20、M22 和最终登记丢回执。M21 接入后还要按 [T20](acceptance.md#ddl-races) 验真实 DDL、采集和后续查询快照 |
 | I09 | P1-03 入口与事务 | 旧 D2 入口已替代。表过程的授权、两列输出、发号和 D11 回调需重新衔接 | P1-03 分两个验收点交付，按 T04–T06、T11–T14、T22–T26、T28–T30 验证 |
 | I10 | SEP 产品证据 | [SB-U01–U30](decisions.md#sep-unknown) 尚缺严格证据，未配置 SEP 实验环境 | P1-00 在 1.4 前复查选源、1.5 前复查部分列刷新。D26 项目实验已批准，不阻塞独立采集研发 |
 | P1-02-R01 | M06、M07 验收阻断 | P1-00 首次验收暂不通过。代次正确但 UUID 非法的记录会进入读取结果并被复核误判为同代冲突。P1-02 在 `b937dce61be0` 修复 | [修复前复现、修复后 T03、T2 和定向 verify](acceptance.md#p1-02-r01)已完成。负责人确认 P1-00 已批准交付，[已关闭](acceptance.md#p1-02-merge)，重放后修复提交 `3d5385a8249b` |
+| P1-02-R02 | 高 · M05–M07、M20、M22 交付阻断 | P1-00 退回 `9be0705ab1e6`。空白控制字段导致未检查异常逸出。P1-02 在 `a533cc8e3562` 隔离无效对象并补验登记丢回执 | [本地复测](acceptance.md#p1-02-r02)中原 605 项逐方法一致，新增 12 项通过。待 P1-00 独立复验，未关闭，未新增 CI 例外 |
 
 新增问题时记录发现轮次、受影响的模块和步骤、处理人、下一步及复验依据。关闭时保留原条目与结论。
