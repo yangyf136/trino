@@ -16,15 +16,29 @@ package io.trino.managedstats;
 
 import com.google.common.io.Resources;
 import io.airlift.log.Logger;
+import io.trino.managedstats.ManagedStatisticsObjectManager.Blocked;
+import io.trino.managedstats.ManagedStatisticsObjectManager.Change;
+import io.trino.managedstats.ManagedStatisticsObjectManager.Pending;
+import io.trino.managedstats.ManagedStatisticsObjectManager.Target;
+import io.trino.managedstats.ManagedStatisticsScope.ObjectVersion;
+import io.trino.managedstats.ManagedStatisticsScope.Scope;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 
+import static io.trino.managedstats.TestPostgresManagedStatisticsStore.authorized;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -76,5 +90,108 @@ public class TestManagedStatisticsRecovery
             assertThat(result.next()).isTrue();
             return result.getLong(1);
         }
+    }
+
+    @Test
+    void testAffectedAliasesAndStableOrder(@TempDir Path directory)
+            throws Exception
+    {
+        try (PostgreSQLContainer database = new PostgreSQLContainer("postgres:18")) {
+            ManagedStatisticsObjectManager manager = deploy(database);
+            Scope item = scope(directory, "mysql", "tpch", "item");
+            Scope alias = scope(directory, "alias", "tpch", "item");
+            Scope target = scope(directory, "mysql", "tpch", "target");
+            Scope other = scope(directory, "mysql", "other", "item");
+            ObjectVersion first = manager.register(List.of(item, alias));
+            ObjectVersion second = manager.register(List.of(target));
+            ObjectVersion third = manager.register(List.of(other));
+            assertThat(manager.resolve(alias)).contains(first);
+            assertThatThrownBy(() -> manager.register(List.of(alias))).isInstanceOf(SQLException.class);
+
+            Target sourceName = new Target("alias", Optional.of("tpch"), Optional.of("item"));
+            Target destination = new Target("mysql", Optional.of("tpch"), Optional.of("target"));
+            Change rename = (Change) manager.beginChange("cluster-1", List.of(destination, sourceName));
+            assertThat(rename.objects()).extracting(value -> value.objectId().toString()).isSorted();
+            assertThat(rename.objects()).extracting(ObjectVersion::objectId).containsExactlyInAnyOrder(first.objectId(), second.objectId());
+            assertThat(manager.resolve(other)).contains(third);
+            assertThat(manager.resolve(item)).isEmpty();
+            assertThat(manager.resolve(alias)).isEmpty();
+            assertThat(manager.beginChange("cluster-1", List.of(sourceName))).isInstanceOf(Blocked.class);
+            assertThatThrownBy(() -> manager.register(List.of(scope(directory, "mysql", "tpch", "new_name")))).isInstanceOf(SQLException.class);
+            assertThatThrownBy(() -> manager.completeChange(rename, Map.of(first.objectId(), List.of()))).isInstanceOf(SQLException.class);
+            // A known source failure requires fresh verification of every alias, even if names did not change.
+            assertThatThrownBy(() -> manager.completeChange(rename, Map.of(first.objectId(), List.of(item), second.objectId(), List.of(target))))
+                    .isInstanceOf(SQLException.class);
+            assertThat(manager.resolve(target)).isEmpty();
+            manager.completeChange(rename, Map.of(first.objectId(), List.of(item, alias), second.objectId(), List.of(target)));
+            assertThat(manager.resolve(alias).orElseThrow().objectEpoch()).isEqualTo(first.objectEpoch() + 1);
+
+            Change schema = (Change) manager.beginChange("cluster-1", List.of(new Target("mysql", Optional.of("tpch"), Optional.empty())));
+            assertThat(schema.objects()).hasSize(2);
+            assertThat(manager.resolve(other)).contains(third);
+            manager.completeChange(schema, Map.of(first.objectId(), List.of(), second.objectId(), List.of()));
+            assertThat(manager.resolve(alias)).isEmpty();
+            ObjectVersion recreated = manager.register(List.of(item));
+            assertThat(recreated.objectId()).isEqualTo(first.objectId());
+            assertThat(recreated.objectEpoch()).isGreaterThan(first.objectEpoch() + 2);
+            Change catalog = (Change) manager.beginChange("cluster-1", List.of(new Target("mysql", Optional.empty(), Optional.empty())));
+            assertThat(catalog.objects()).extracting(ObjectVersion::objectId).containsExactlyInAnyOrder(first.objectId(), third.objectId());
+            assertThat(manager.resolve(other)).isEmpty();
+            log.info("T18/T19 rename=%s schema=%s catalog=%s", rename, schema, catalog);
+        }
+    }
+
+    @Test
+    void testRecoveryAfterRestart(@TempDir Path directory)
+            throws Exception
+    {
+        try (PostgreSQLContainer database = new PostgreSQLContainer("postgres:18")) {
+            ManagedStatisticsObjectManager manager = deploy(database);
+            Scope item = scope(directory, "mysql", "tpch", "item");
+            ObjectVersion original = manager.register(List.of(item));
+            List<Target> targets = List.of(new Target("mysql", Optional.of("tpch"), Optional.of("item")));
+            Change first = (Change) manager.beginChange("cluster-1", targets);
+            Map<UUID, List<Scope>> verified = Map.of(original.objectId(), List.of(item));
+            // Simulate the coordinator losing all local state, including the operation token.
+            ManagedStatisticsObjectManager restarted = manager(database);
+            assertThat(restarted.resolve(item)).isEmpty();
+            assertThat(restarted.pendingChanges("cluster-1")).containsExactly(new Pending(first, false));
+            assertThatThrownBy(() -> restarted.reconcile(first, verified)).isInstanceOf(SQLException.class);
+            restarted.quarantine(first);
+            assertThat(manager(database).pendingChanges("cluster-1")).containsExactly(new Pending(first, true));
+            assertThatThrownBy(() -> manager.completeChange(first, verified)).isInstanceOf(SQLException.class);
+            assertThat(restarted.resolve(item)).isEmpty();
+            restarted.reconcile(first, verified);
+            Change next = (Change) restarted.beginChange("cluster-1", targets);
+            assertThatThrownBy(() -> manager.completeChange(first, verified)).isInstanceOf(SQLException.class);
+            assertThat(restarted.pendingChanges("cluster-1")).containsExactly(new Pending(next, false));
+            restarted.completeChange(next, verified);
+            assertThat(restarted.resolve(item).orElseThrow().objectEpoch()).isEqualTo(original.objectEpoch() + 2);
+            assertThat(restarted.pendingChanges("cluster-1")).isEmpty();
+            log.info("T28 recovered=%s next=%s", first, next);
+        }
+    }
+
+    private static Scope scope(Path directory, String catalog, String schema, String table)
+            throws IOException
+    {
+        return authorized(directory, "W", "tenant-1", "version-1", catalog, schema, table, "load-1", 1).scope();
+    }
+
+    private static ManagedStatisticsObjectManager deploy(PostgreSQLContainer database)
+            throws Exception
+    {
+        database.start();
+        try (Connection owner = DriverManager.getConnection(database.getJdbcUrl(), database.getUsername(), database.getPassword());
+                Statement ddl = owner.createStatement()) {
+            ddl.execute(Resources.toString(Resources.getResource("managedstats/001-row-count.sql"), UTF_8));
+            ddl.execute(Resources.toString(Resources.getResource("managedstats/002-object-lifecycle.sql"), UTF_8));
+        }
+        return manager(database);
+    }
+
+    private static ManagedStatisticsObjectManager manager(PostgreSQLContainer database)
+    {
+        return new PostgresManagedStatisticsStore(database.getJdbcUrl(), database.getUsername(), database.getPassword()).objects();
     }
 }

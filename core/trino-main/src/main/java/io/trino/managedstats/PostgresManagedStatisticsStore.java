@@ -49,8 +49,8 @@ import static java.util.concurrent.TimeUnit.NANOSECONDS;
  */
 public final class PostgresManagedStatisticsStore
 {
-    private static final Duration READ_TIMEOUT = Duration.ofSeconds(1);
-    private static final Duration WRITE_TIMEOUT = Duration.ofSeconds(5);
+    static final Duration READ_TIMEOUT = Duration.ofSeconds(1);
+    static final Duration WRITE_TIMEOUT = Duration.ofSeconds(5);
     private static final String UPSERT =
             """
             INSERT INTO managed_stats.current_table_stats AS current_stats
@@ -85,6 +85,11 @@ public final class PostgresManagedStatisticsStore
     PostgresManagedStatisticsStore(ConnectionFactory connections)
     {
         this.connections = requireNonNull(connections, "connections is null");
+    }
+
+    public ManagedStatisticsObjectManager objects()
+    {
+        return new PostgresManagedStatisticsObjectStore(connections);
     }
 
     /**
@@ -357,7 +362,7 @@ public final class PostgresManagedStatisticsStore
     }
 
     // All blocking phases share one monotonic budget. A zero JDBC timeout would mean unlimited time.
-    private record Deadline(long endNanos)
+    record Deadline(long endNanos)
     {
         public static Deadline after(Duration timeout)
         {

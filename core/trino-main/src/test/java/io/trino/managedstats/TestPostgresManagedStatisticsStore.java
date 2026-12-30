@@ -682,23 +682,40 @@ public class TestPostgresManagedStatisticsStore
     private static ScopeKey key(Path directory, String user, String tenant, String version)
             throws IOException
     {
+        Authorized authorized = authorized(directory, user, tenant, version, "mysql", "tpch", "item", "load-1", 1);
+        return authorized.key(new ObjectVersion(authorized.scope().object(), new UUID(0, 2), 1));
+    }
+
+    record Authorized(ManagedStatisticsScope mapping, Scope scope)
+    {
+        ScopeKey key(ObjectVersion version)
+        {
+            return (ScopeKey) mapping.keyFor(scope, version);
+        }
+    }
+
+    static Authorized authorized(Path directory, String user, String tenant, String version, String catalog, String schema, String table, String load, long instance)
+            throws IOException
+    {
+        String catalogId = catalog + ":normal:v1";
+        Source source = new Source("source-" + instance, new UUID(0, instance), "mysql-reader@%", "NONE");
         Path file = Files.writeString(directory.resolve("scope.json"),
                 """
                 {"clusterId":"cluster-1","mappingVersion":"%s","entries":[{
-                  "subject":{"user":"%s","catalogId":"mysql:normal:v1","schema":"tpch","table":"item"},
-                  "remoteCatalog":"tpch","remoteSchema":null,"remoteTable":"item",
+                  "subject":{"user":"%s","catalogId":"%s","schema":"%s","table":"%s"},
+                  "remoteCatalog":"%s","remoteSchema":null,"remoteTable":"%s",
                   "tenantId":"%s","rowPolicyVersion":"rows-1","columnMaskVersion":"masks-1",
-                  "identityMode":"FIXED","source":{"version":"source-1","instanceId":"00000000-0000-0000-0000-000000000001","account":"mysql-reader@%%","roles":"NONE"},"accessScopeId":"full","maintenance":%s,
-                  "validFrom":"2026-12-13T00:00:00Z","validUntil":"2026-12-13T01:00:00Z","dataEpoch":"load-1"}]}
-                """.formatted(version, user, tenant, user.equals("W")));
+                  "identityMode":"FIXED","source":{"version":"%s","instanceId":"%s","account":"mysql-reader@%%","roles":"NONE"},"accessScopeId":"full","maintenance":%s,
+                  "validFrom":"2026-12-13T00:00:00Z","validUntil":"2026-12-13T01:00:00Z","dataEpoch":"%s"}]}
+                """.formatted(version, user, catalogId, schema, table, schema, table, tenant, source.version(), source.instanceId(), user.equals("W"), load));
         ManagedStatisticsScope mapping = ManagedStatisticsScope.load(
                 new ManagedStatisticsConfig().setEnabled(true).setClusterId("cluster-1").setScopeFile(file.toFile()), Clock.fixed(COLLECTED, UTC));
         ManagedStatisticsTarget target = new ManagedStatisticsTarget(
-                new SchemaTableName("tpch", "item"),
-                Optional.of("tpch"),
+                new SchemaTableName(schema, table),
+                Optional.of(schema),
                 Optional.empty(),
-                "item",
-                List.of(new ColumnBinding("i_item_sk", BIGINT, Optional.empty())));
+                table,
+                List.of(new ColumnBinding("i_item_sk", BIGINT, Optional.empty()), new ColumnBinding("i_manager_id", BIGINT, Optional.empty())));
         Session session = testSessionBuilder()
                 .setTransactionId(TransactionId.create())
                 .setIdentity(Identity.ofUser(user))
@@ -707,13 +724,12 @@ public class TestPostgresManagedStatisticsStore
                 .setQueryId(new QueryId("test_store"))
                 .setStart(COLLECTED)
                 .build();
-        Source source = new Source("source-1", new UUID(0, 1), "mysql-reader@%", "NONE");
         Scope scope = (Scope) mapping.resolve(
                 new AllowAllAccessControl(),
                 session,
-                CatalogHandle.fromId("mysql:normal:v1"),
+                CatalogHandle.fromId(catalogId),
                 Optional.of(new ManagedStatisticsBinding(target, source, new ConnectorTableHandle() {})),
                 user.equals("W") ? MAINTAIN : READ);
-        return (ScopeKey) mapping.keyFor(scope, new ObjectVersion(scope.object(), new UUID(0, 2), 1));
+        return new Authorized(mapping, scope);
     }
 }

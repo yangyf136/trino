@@ -215,7 +215,7 @@ public final class ManagedStatisticsScope
         key.writeByte(4);
         key.writeInt(Long.BYTES);
         key.writeLong(version.objectEpoch());
-        return new ScopeKey(key.toByteArray());
+        return new ScopeKey(key.toByteArray(), version, scope.alias(), row.dataEpoch());
     }
 
     private static void writeUuid(ByteArrayDataOutput output, UUID value)
@@ -252,9 +252,33 @@ public final class ManagedStatisticsScope
     {
         private final byte[] encoded;
 
-        private ScopeKey(byte[] encoded)
+        // Typed copies from the same authorized input let storage verify the control row
+        // without parsing K or retaining the session, scan handle or mapping.
+        private final ObjectVersion version;
+        private final ObjectAlias alias;
+        private final String dataEpoch;
+
+        private ScopeKey(byte[] encoded, ObjectVersion version, ObjectAlias alias, String dataEpoch)
         {
             this.encoded = encoded;
+            this.version = version;
+            this.alias = alias;
+            this.dataEpoch = dataEpoch;
+        }
+
+        ObjectVersion version()
+        {
+            return version;
+        }
+
+        ObjectAlias alias()
+        {
+            return alias;
+        }
+
+        String dataEpoch()
+        {
+            return dataEpoch;
         }
 
         public byte[] encoded()
@@ -318,6 +342,17 @@ public final class ManagedStatisticsScope
             return binding;
         }
 
+        ObjectAlias alias()
+        {
+            Subject subject = entry.row().subject();
+            return new ObjectAlias(CatalogHandle.fromId(subject.catalogId()).getCatalogName().toString(), subject.catalogId(), subject.schema(), subject.table());
+        }
+
+        String dataEpoch()
+        {
+            return entry.row().dataEpoch();
+        }
+
         // All aliases and permission keys for a physical table share one invalidation domain.
         public SourceObject object()
         {
@@ -326,6 +361,8 @@ public final class ManagedStatisticsScope
             return new SourceObject(entry.clusterId(), source.version(), source.instanceId(), target.remoteCatalog(), target.remoteSchema(), target.remoteTable());
         }
     }
+
+    record ObjectAlias(String catalog, String catalogId, String schema, String table) {}
 
     public record SourceObject(String clusterId, String sourceBindingVersion, UUID instanceId, Optional<String> remoteCatalog, Optional<String> remoteSchema, String remoteTable)
     {
