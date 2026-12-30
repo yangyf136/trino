@@ -188,7 +188,7 @@ flowchart LR
 
 **输入与输出**　当前 catalog 和句柄交给 MySQL 的 `getManagedStatisticsTarget`，返回远端对象、逻辑名称、行集及可追溯的列绑定。其余 connector 默认返回空。核心只使用 SPI 描述，不依赖 JDBC 实现类。
 
-**实现**　先区分 procedure、命名关系和查询关系，再核对 `isSynthetic()`、额外引用、授权代理。只放行实验登记的普通表和能逐列映射的直接投影。命名关系本身不能证明是普通表，维护前须核查源端对象类型，排除视图及未验证的分区表。用 `getRequiredNamedRelation().getRemoteTableName()` 取实际分量，保留缺省 schema 语义。原表指纹与当前投影分开。
+**实现**　先区分 procedure、命名关系和查询关系，再核对 `isSynthetic()`、额外引用、授权代理。只放行实验登记的普通表和能逐列映射的直接投影。命名关系本身不能证明是普通表，维护前须核查源端对象类型，排除视图及未验证的分区表。用 `asPlainTable().getRemoteTableName()` 取实际分量，保留缺省 schema 语义。原表指纹与当前投影分开。
 
 **验收**　同逻辑名、不同远端对象分开。过滤、表达式投影、额外表引用或代理不明不得产生合格目标。再验证原表与单纯裁列投影能指向同一代次。
 
@@ -196,7 +196,7 @@ flowchart LR
 
 #### M02　管理员权限映射
 
-[前置依赖与状态](progress.md#p-m02)　 · 　**源码**　[N03](#n03) [N04](#n04) [N16](#n16)　 · 　**测试**　[T02](#t02) [T15](#t15) [T16](#t16)
+[前置依赖与状态](progress.md#p-m02)　 · 　**源码**　[N03](#n03) [N04](#n04) [N16](#n16) [N23](#n23) [C25](#c25)　 · 　**测试**　[T02](#t02) [T15](#t15) [T16](#t16)
 
 ```mermaid
 flowchart LR
@@ -232,7 +232,7 @@ flowchart LR
   C -->|不确定| G["禁止共享"]
 ```
 
-**契约**　原 `keyFor(Target, Scope)` 接口在迭代时须接收经核实的来源和对象版本，不能以无版本的旧入口签发新 K。W、R 身份不同可以同键，二者可见范围必须一致。映射版本变化隔离旧记录。禁止用 `JdbcTableHandle.equals`、`toString()` 或原 SQL 作持久化身份。
+**契约**　`resolve(access, session, catalog, binding, operation)` 返回授权范围或拒用原因。`Scope.object()` 定位物理对象，`keyFor(scope, version)` 复核对象、映射和有效期，编码来源、对象 UUID 及正代次。旧入口已移除。详见 [K V2 固定样例](../handover/phase1/P1-01-iteration.md#vectors)。W、R 身份不同可以同键，二者可见范围必须一致。映射版本变化隔离旧记录。禁止用 `JdbcTableHandle.equals`、`toString()` 或原 SQL 作持久化身份。
 
 **实现**　先判断资格，再查托管缓存。实验正例只放行无行过滤、无掩码、实际身份已核实且无代理的整表范围。即使清单误配为同一个范围标识，实际策略不符也要拒用。原生 JDBC 缓存只保留原始统计。查询内快照不能用于其他身份，实验中变更映射须先撤销旧代次并终止受影响的在途复用。
 
@@ -242,7 +242,7 @@ flowchart LR
 
 #### M19　固定源端身份与真实连接核验
 
-[前置依赖与状态](progress.md#p-m19)　 · 　**源码**　[N02](#n02) [N03](#n03) [N08](#n08) [N14](#n14) [N15](#n15) [N16](#n16) [C05](#c05) [C21](#c21) [C22](#c22) [C23](#c23)　 · 　**测试**　[T01](#t01) [T02](#t02) [T13](#t13) [T15](#t15) [T16](#t16) [T23](#t23) [T24](#t24) [T27](#t27) [T30](#t30)
+[前置依赖与状态](progress.md#p-m19)　 · 　**源码**　[N02](#n02) [N03](#n03) [N08](#n08) [N14](#n14) [N15](#n15) [N16](#n16) [N23](#n23) [C05](#c05) [C21](#c21) [C22](#c22) [C23](#c23) [C25](#c25)　 · 　**测试**　[T01](#t01) [T02](#t02) [T13](#t13) [T15](#t15) [T16](#t16) [T23](#t23) [T24](#t24) [T27](#t27) [T30](#t30)
 
 ```mermaid
 flowchart TB
@@ -258,7 +258,7 @@ flowchart TB
 
 **P1-01 增量**　[QuerySessionSupplier](../../core/trino-main/src/main/java/io/trino/server/QuerySessionSupplier.java#L73) 在建立会话时区分认证、原始、当前身份。核查两段代理关系，不能只比较最后两个用户名。缺失可信认证证据不得用用户自报值补齐。MySQL 校验固定账号配置，若允许用户级凭据透传或配置了 [ExtraCredentialProvider](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/credential/ExtraCredentialProvider.java#L45) 的用户或密码覆盖，拒绝托管资格。即使额外用户名恰好相同也要拒绝。避免改变普通 JDBC 连接语义。
 
-**可信绑定**　D23 的拟议 `ConnectorMetadata.getManagedStatisticsBinding` 默认返回空。绑定包含原始 `ManagedStatisticsTarget`、经核实的固定身份及数据源版本、连接核验约束和托管采集所需的受保护描述。实际签名按最小契约实现，核对 tracing、类加载器和 Lakehouse 委托。核心不依赖 MySQL 类。原 `verifiedProxy` 字符串入参不能从清单或会话直接填入后视为可信。Coordinator 检查完整权限、角色及来源，只有同集群、租户、有效数据范围、原表和代次一致才共享。若还不能取得可信证据则拒绝维护，规划前拒用托管值。
+**可信绑定**　D23 的 `ConnectorMetadata.getManagedStatisticsBinding(session, tableHandle)` 默认返回空，三处委托已同步。`ManagedStatisticsBinding(target, source, scanHandle)` 分离完整原表、已核实的 `Source(version, instanceId, account, roles)` 与受保护句柄。普通 target 不能进入授权接口。受保护句柄仅附带来源约束摘要，Worker 用本地配置和实际连接再核验。正式开关和工厂留给 M08。[实际类和方法](../P1-01.md#iteration)
 
 **执行连接**　沿 [DriverConnectionFactory.openConnection](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/DriverConnectionFactory.java#L56) 至 [JdbcPageSource](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcPageSource.java#L114) 追踪实际连接。用于对象核实及受保护采集的连接在执行前核验 `CURRENT_USER()`、`CURRENT_ROLE()`、`@@proxy_user` 及 `@@server_uuid`，`USER()` 仅辅助比对。角色与数据可见性还需真实策略校验。实例 UUID 结合受控来源版本，不能单独作为对象证明。参见 [MySQL 身份函数](https://dev.mysql.com/doc/refman/8.0/en/information-functions.html)、[代理账户](https://dev.mysql.com/doc/refman/8.0/en/proxy-users.html)、[实例标识](https://dev.mysql.com/doc/refman/8.0/en/replication-options.html)。
 
@@ -769,8 +769,8 @@ flowchart TB
 | 编号 | 拟新增位置 | 类、函数或对象 | 责任与核对要点 | 模块 · 测试 |
 | --- | --- | --- | --- | --- |
 | <a id="n01"></a>**N01** | `S/connector/ManagedStatisticsTarget.java` | `ManagedStatisticsTarget`，内部列描述 `ColumnBinding` | SPI 值对象，携带逻辑名、远端名分量、整表范围和原列与当前句柄的绑定。只给协调端使用，核心不导入 MySQL 类 | [M01](#m01) · [T01](#t01) |
-| <a id="n02"></a>**N02** | `Y/MySqlMetadata.java` | `getManagedStatisticsTarget、baseColumnNames` | 1.1 已交付。迭代接 C23 核实绑定，M08 再接 `getTableHandleForExecute`，拒绝不合格关系 | [M01](#m01) [M08](#m08) [M09](#m09) [M13](#m13) [M16](#m16) [M19](#m19) · [T01](#t01) [T04](#t04) [T12](#t12) [T15](#t15) |
-| <a id="n03"></a>**N03** | `G/managedstats/ManagedStatisticsScope.java` | `load`、`resolve`、`keyFor`，内部 `Scope`、`ScopeKey` | 加载管理员清单，完成身份、策略、对象和版本比对，统一构造 K。用拒用原因区分缺映射、失效和来源不可信。迭代改为先验证可信绑定，再用 M20 的对象版本生成新版 K | [M02](#m02) [M03](#m03) [M09](#m09) [M19](#m19) [M20](#m20) [M22](#m22) · [T02](#t02) |
+| <a id="n02"></a>**N02** | `Y/MySqlMetadata.java` | `getManagedStatisticsTarget、getManagedStatisticsBinding、describe、baseColumnNames` | 1.1 已交付。本轮已接 C23 核实绑定，M08 再接 `getTableHandleForExecute`，拒绝不合格关系 | [M01](#m01) [M08](#m08) [M09](#m09) [M13](#m13) [M16](#m16) [M19](#m19) · [T01](#t01) [T04](#t04) [T12](#t12) [T15](#t15) |
+| <a id="n03"></a>**N03** | `G/managedstats/ManagedStatisticsScope.java` | `load`、`resolve`、`keyFor`，内部 `Scope`、`ScopeKey` | 加载管理员清单，完成身份、策略、对象和版本比对，统一构造 K。用拒用原因区分缺映射、失效和来源不可信。本轮先验证可信绑定，再用调用方提供的 ObjectVersion 生成 K V2。真实签发待 M20 | [M02](#m02) [M03](#m03) [M09](#m09) [M19](#m19) [M20](#m20) [M22](#m22) · [T02](#t02) |
 | <a id="n04"></a>**N04** | `G/managedstats/ManagedStatisticsConfig.java` | 1.1 已实现 `setEnabled`、`setClusterId`、`setScopeFile`，后续增加 `setReadEnabled`、`setJdbcUrl`、`setReadTimeout`、`setWriteTimeout`、`setDiagnosticsEnabled` | 托管总开关、读取及诊断开关默认关。绑定映射路径、独立库、预算。凭据引用环境密钥。仅部署到 coordinator，参数名为提议 | [M02](#m02) [M08](#m08) [M11](#m11) [M12](#m12) · [T02](#t02) [T05](#t05) [T06](#t06) [T07](#t07) |
 | <a id="n05"></a>**N05** | [001-row-count.sql](../../core/trino-main/src/main/resources/managedstats/001-row-count.sql)（1.2 已实现），`003-column-ndv.sql` 留给 1.5 | `managed_stats.collection_generation`、`managed_stats.current_table_stats` | 001 定义序列、键与行数约束，002 见 N18，003 仅追加列组和全有或全空约束。由维护人部署，字段见第 3.2 节 | [M04](#m04) [M16](#m16) [M20](#m20) · [T03](#t03) [T04](#t04) [T06](#t06) |
 | <a id="n06"></a>**N06** | [PostgresManagedStatisticsStore.java](../../core/trino-main/src/main/java/io/trino/managedstats/PostgresManagedStatisticsStore.java) | `reserveBatch`、`publish`、`readPublished`、`confirmBatch`，内部 `Batch`、`Measurement`、`Snapshot`、`PublishResult`、`Deadline`、`ConnectionFactory` | 迭代时预留绑定来源、对象和有效代次，N19 持锁核实后事务 UPSERT、按键批读、提交不明回查。`Batch` 拒绝代次不匹配及非标准随机 UUID，`decode` 过滤无效行，`confirmBatch` 对无效行返回 `UNKNOWN`。对象已确认失效返回 `INVALIDATED`。读写资源和时限分离。1.5 扩展载荷，不增加第二条独立发布路径 | [M22](#m22) [M04](#m04) [M05](#m05) [M06](#m06) [M07](#m07) [M16](#m16) · [T03](#t03) [T04](#t04) [T06](#t06) |
@@ -782,14 +782,15 @@ flowchart TB
 | <a id="n12"></a>**N12** | `Y/MySqlCollectStatisticsProcedure.java` | `TableProcedureMetadata、参数声明及解码` | MySQL 专用过程，区分临时方式和正式语义 | [M08](#m08) [M16](#m16) · [T04](#t04) [T12](#t12) [T14](#t14) |
 | <a id="n13"></a>**N13** | `Y/MySqlCollectStatisticsHandle.java` | `ConnectorTableExecuteHandle 实现` | 固定目标、指标与列绑定，不携带秘密 | [M08](#m08) [M10](#m10) [M16](#m16) · [T04](#t04) [T14](#t14) [T22](#t22) |
 | <a id="n14"></a>**N14** | `Y/MySqlManagedStatisticsConfig.java` | `isEnabled、setEnabled` | catalog 本地开关，独立于 N04，默认关 | [M08](#m08) [M19](#m19) · [T11](#t11) [T13](#t13) [T16](#t16) |
-| <a id="n15"></a>**N15** | `S/connector/ManagedStatisticsBinding.java` | `ManagedStatisticsBinding` | 最小可选可信描述，身份及来源版本、对象、受保护执行约束。签名须与 C23 同步 | [M01](#m01) [M03](#m03) [M09](#m09) [M19](#m19) · [T01](#t01) [T02](#t02) [T15](#t15) [T16](#t16) [T30](#t30) |
-| <a id="n16"></a>**N16** | `Y/MySqlManagedStatisticsIdentityVerifier.java` | `verifyConfiguration、verifyConnection` | 固定身份模式，实际连接执行前核验与安全失败 | [M02](#m02) [M19](#m19) · [T15](#t15) [T16](#t16) [T24](#t24) [T27](#t27) [T30](#t30) |
+| <a id="n15"></a>**N15** | `S/connector/ManagedStatisticsBinding.java` | `ManagedStatisticsBinding` | 最小可选可信描述，身份及来源版本、对象、受保护执行约束。已与 C23 同步 | [M01](#m01) [M03](#m03) [M09](#m09) [M19](#m19) · [T01](#t01) [T02](#t02) [T15](#t15) [T16](#t16) [T30](#t30) |
+| <a id="n16"></a>**N16** | `Y/MySqlManagedStatisticsIdentityVerifier.java` | `create、openVerifiedConnection、verifyConnection、verifyIdentity` | 固定身份模式，实际连接执行前核验与安全失败 | [M02](#m02) [M19](#m19) · [T15](#t15) [T16](#t16) [T24](#t24) [T27](#t27) [T30](#t30) |
 | <a id="n17"></a>**N17** | `G/managedstats/ManagedStatisticsObjectManager.java` | `resolve、beginChange、completeChange、reconcile` | 受影响范围、操作标识、对象换代、重启恢复 | [M20](#m20) [M21](#m21) [M22](#m22) · [T17](#t17) [T18](#t18) [T19](#t19) [T20](#t20) [T21](#t21) [T28](#t28) [T29](#t29) |
 | <a id="n18"></a>**N18** | `core/trino-main/src/main/resources/managedstats/002-object-lifecycle.sql` | `managed_stats.object_state` | 控制表、唯一标识、范围检索、当前表关联及旧键隔离。保留 001 | [M04](#m04) [M20](#m20) · [T03](#t03) [T17](#t17) [T27](#t27) [T28](#t28) |
 | <a id="n19"></a>**N19** | `G/managedstats/PostgresManagedStatisticsObjectStore.java` | `loadActive、invalidate、lockAndVerify` | 控制状态持久化。发布校验必须使用 N06 的同一连接、事务和截止时刻 | [M05](#m05) [M06](#m06) [M07](#m07) [M20](#m20) [M21](#m21) [M22](#m22) · [T03](#t03) [T20](#t20) [T21](#t21) [T26](#t26) [T28](#t28) |
 | <a id="n20"></a>**N20** | `G/managedstats/ManagedStatisticsDdlHandler.java` | `beforeChange、afterChange、onFailure` | 在受管变更前持久化失效，按实际状态完成或隔离 | [M21](#m21) · [T17](#t17) [T18](#t18) [T19](#t19) [T20](#t20) [T21](#t21) [T29](#t29) |
 | <a id="n21"></a>**N21** | `G/sql/planner/plan/StatisticsWriterNode.java` | `托管 WriteStatisticsTarget 子类型` | 区别原生统计目标，保留分片、序列化和匿名化能力 | [M10](#m10) · [T04](#t04) [T13](#t13) [T22](#t22) [T23](#t23) |
 | <a id="n22"></a>**N22** | `G/managedstats/PendingStatisticsPublication.java` | `未确认记录及限额管理` | 仅持有必要原测量，限时只读复核，不延长在线预算 | [M11](#m11) · [T06](#t06) [T24](#t24) [T25](#t25) [T26](#t26) [T28](#t28) |
+| <a id="n23"></a>**N23** | [VerifiedAuthentication.java](../../core/trino-main/src/main/java/io/trino/server/security/VerifiedAuthentication.java) | `recordAuthentication、fromRequest、matches` | 仅由可信认证器成功后的请求属性提供来源，不能从 HTTP 头、principal 或用户字符串恢复 | [M02](#m02) [M19](#m19) · [T16](#t16) |
 
 ### A.2　拟修改的已有文件与方法
 
@@ -798,7 +799,7 @@ C01、C02 已在 1.1 实现，链接指向实际方法。其余条目的链接�
 | 编号 | 基线文件 | 具体位置与拟议增量 | 责任与核对要点 | 模块 · 测试 |
 | --- | --- | --- | --- | --- |
 | <a id="c01"></a>**C01** | [ConnectorMetadata.java](../../core/trino-spi/src/main/java/io/trino/spi/connector/ConnectorMetadata.java#L468) | 已新增默认方法 `getManagedStatisticsTarget(ConnectorSession, ConnectorTableHandle)` | 返回 `Optional<ManagedStatisticsTarget>`，默认空。描述关系不读取统计库，不改变现有 `getTableStatistics` 的原生职责 | [M01](#m01) · [T01](#t01) |
-| <a id="c02"></a>**C02** | [TracingConnectorMetadata.java](../../core/trino-main/src/main/java/io/trino/tracing/TracingConnectorMetadata.java#L357)、[ClassLoaderSafeConnectorMetadata.java](../../lib/trino-plugin-toolkit/src/main/java/io/trino/plugin/base/classloader/ClassLoaderSafeConnectorMetadata.java#L379)、[LakehouseMetadata.java](../../plugin/trino-lakehouse/src/main/java/io/trino/plugin/lakehouse/LakehouseMetadata.java#L366) | 已各新增 `getManagedStatisticsTarget` 实现 | 分别保留 tracing、正确的插件类加载器和 Lakehouse 句柄路由。Lakehouse 所属 connector 在本期默认返回空。不得为通过反射测试简单排除新方法 | [M01](#m01) · [T01](#t01) |
+| <a id="c02"></a>**C02** | [TracingConnectorMetadata.java](../../core/trino-main/src/main/java/io/trino/tracing/TracingConnectorMetadata.java#L357)、[ClassLoaderSafeConnectorMetadata.java](../../lib/trino-plugin-toolkit/src/main/java/io/trino/plugin/base/classloader/ClassLoaderSafeConnectorMetadata.java#L379)、[LakehouseMetadata.java](../../plugin/trino-lakehouse/src/main/java/io/trino/plugin/lakehouse/LakehouseMetadata.java#L366) | 已转发 `getManagedStatisticsTarget` 和 `getManagedStatisticsBinding` | 分别保留 tracing、正确的插件类加载器和 Lakehouse 句柄路由。Lakehouse 所属 connector 在本期默认返回空。不得为通过反射测试简单排除新方法 | [M01](#m01) · [T01](#t01) |
 | <a id="c03"></a>**C03** | [core/trino-main/pom.xml](../../core/trino-main/pom.xml#L381)、[plugin/trino-mysql/pom.xml](../../plugin/trino-mysql/pom.xml#L234) | 主模块 1.2 已增加 `org.postgresql:postgresql` 运行依赖，MySQL 集成测试按 T05/T10 增加 `testcontainers-postgresql` 测试依赖 | 沿用[根 POM 管理的驱动](../../pom.xml#L2153)。复用[主模块测试容器](../../core/trino-main/pom.xml#L518)。不得给 MySQL 生产插件增加统计库连接职责 | [M04](#m04) [M09](#m09) [M18](#m18) · [T03](#t03) [T05](#t05) [T10](#t10) |
 | <a id="c04"></a>**C04** | [JdbcModule.java](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcModule.java#L66) | `setup` | 增加表过程默认空集合，沿用可选 MetadataFactory，不修改其他 JDBC 的 ANALYZE | [M08](#m08) · [T04](#t04) [T11](#t11) [T12](#t12) [T13](#t13) |
 | <a id="c05"></a>**C05** | [MySqlClientModule.java](../../plugin/trino-mysql/src/main/java/io/trino/plugin/mysql/MySqlClientModule.java#L48) | `setup、createConnectionFactory` | 按 catalog 启用 N08、N12、N14，核对 N16 的连接作用域和自动重连 | [M08](#m08) [M19](#m19) · [T11](#t11) [T12](#t12) [T13](#t13) [T16](#t16) |
@@ -817,10 +818,11 @@ C01、C02 已在 1.1 实现，链接指向实际方法。其余条目的链接�
 | <a id="c18"></a>**C18** | [LocalExecutionPlanner.java](../../core/trino-main/src/main/java/io/trino/sql/planner/LocalExecutionPlanner.java#L3433) | `visitStatisticsWriterNode` | 绑定托管暂存回调，保留原生 finish | [M10](#m10) [M11](#m11) · [T05](#t05) [T06](#t06) [T13](#t13) [T23](#t23) |
 | <a id="c19"></a>**C19** | [SqlQueryExecution.java](../../core/trino-main/src/main/java/io/trino/execution/SqlQueryExecution.java#L439) | `start、终态监听` | 实际调度前复核和预留，失败或取消清理 | [M11](#m11) · [T06](#t06) [T22](#t22) [T24](#t24) [T25](#t25) |
 | <a id="c20"></a>**C20** | [MetadataManager.java](../../core/trino-main/src/main/java/io/trino/metadata/MetadataManager.java#L887) | `dropCatalog、dropSchema、dropTable、renameTable、dropColumn、renameColumn 等` | 受管变更对接 N20，校验支持边界、目标范围及失败顺序 | [M21](#m21) · [T17](#t17) [T18](#t18) [T19](#t19) [T20](#t20) [T21](#t21) [T29](#t29) |
-| <a id="c21"></a>**C21** | [JdbcTableHandle.java](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcTableHandle.java#L39) | `构造、序列化与派生句柄` | 复核 DefaultJdbcMetadata.applyAggregation 及投影变换，保持受保护扫描约束 | [M19](#m19) [M10](#m10) · [T16](#t16) [T23](#t23) [T30](#t30) |
-| <a id="c22"></a>**C22** | [JdbcPageSource.java](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcPageSource.java#L114) | `实际读取连接取得点` | 可优先在 MySqlClient 的 getConnection 扩展点执行 N16，覆盖复用、失败和重试。只修改必要路径 | [M19](#m19) · [T15](#t15) [T16](#t16) [T24](#t24) [T27](#t27) [T30](#t30) |
+| <a id="c21"></a>**C21** | [JdbcTableHandle.java](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcTableHandle.java#L39) | `构造、序列化与派生句柄` | JdbcTableHandle 保留 requiredSource，DefaultJdbcMetadata 在聚合及投影等派生路径上传递约束，拒绝 Join 下推 | [M19](#m19) [M10](#m10) · [T16](#t16) [T23](#t23) [T30](#t30) |
+| <a id="c22"></a>**C22** | [JdbcPageSource.java](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcPageSource.java#L114) | `实际读取连接取得点` | 在 BaseJdbcClient.getConnection 和 prepareQuery 转到 MySqlClient.openVerifiedConnection。原生统计读取也核验受保护句柄。ExtraCredentialProvider.fixedCredentials 过滤非固定提供器。页源既有取连接点未改 | [M19](#m19) · [T15](#t15) [T16](#t16) [T24](#t24) [T27](#t27) [T30](#t30) |
 | <a id="c23"></a>**C23** | [ConnectorMetadata.java](../../core/trino-spi/src/main/java/io/trino/spi/connector/ConnectorMetadata.java#L468) | `新增可选 getManagedStatisticsBinding` | 默认返回空，同步 C02 三类转发、N02 和测试，D23 限定扩展 | [M01](#m01) [M03](#m03) [M19](#m19) · [T01](#t01) [T02](#t02) [T13](#t13) [T15](#t15) [T16](#t16) [T30](#t30) |
 | <a id="c24"></a>**C24** | [CounterBasedAnonymizer.java](../../core/trino-main/src/main/java/io/trino/sql/planner/planprinter/CounterBasedAnonymizer.java#L199) | `anonymize(WriteStatisticsTarget)` | 兼容新目标，核验 PlanPrinter、图形输出及敏感字段 | [M10](#m10) · [T13](#t13) [T22](#t22) |
+| <a id="c25"></a>**C25** | [核心会话链](../P1-01.md#iteration) | `AuthenticationFilter`、`QueuedStatementResource`、`HttpRequestSessionContextFactory`、`SessionContext`、`QuerySessionSupplier`、`Session`、`SessionRepresentation` | 两段身份一致才保留认证证明。换身份及 Worker 还原不继承 | [M02](#m02) [M19](#m19) · [T15](#t15) [T16](#t16) |
 
 ### A.3　只复用的调用点及回归边界
 
@@ -828,7 +830,7 @@ C01、C02 已在 1.1 实现，链接指向实际方法。其余条目的链接�
 
 | 编号 | 已有文件 | 复用方法 | 为什么保留 | 模块 · 测试 |
 | --- | --- | --- | --- | --- |
-| <a id="r01"></a>**R01** | [JdbcTableHandle.java](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcTableHandle.java#L142)、[JdbcNamedRelationHandle.java](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcNamedRelationHandle.java#L51) | `asPlainTable`、`getRequiredNamedRelation`、`getRemoteTableName`、`equals` | 取远端名时保留各分量。命名句柄的相等比较未覆盖所有远端信息，不可直接用作持久化键 | [M01](#m01) · [T01](#t01) |
+| <a id="r01"></a>**R01** | [JdbcTableHandle.java](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcTableHandle.java#L142)、[JdbcNamedRelationHandle.java](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcNamedRelationHandle.java#L51) | `asPlainTable`、`getRequiredNamedRelation`、`getRemoteTableName`、`JdbcNamedRelationHandle.equals` | 取远端名时保留各分量。命名句柄的相等比较未覆盖所有远端信息，不可直接用作持久化键 | [M01](#m01) · [T01](#t01) |
 | <a id="r02"></a>**R02** | [CachingJdbcClient.java](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/CachingJdbcClient.java#L495)、[CachingTableStatsProvider.java](../../core/trino-main/src/main/java/io/trino/cost/CachingTableStatsProvider.java#L45) | 两处 `getTableStatistics` | JDBC 只缓存原生统计。查询内 provider 维持现有契约，托管快照的权限边界由 M03、M12 负责 | [M03](#m03) · [T02](#t02) |
 | <a id="r03"></a>**R03** | [Connector.java](../../core/trino-spi/src/main/java/io/trino/spi/connector/Connector.java#L139)、[ConnectorServices.java](../../core/trino-main/src/main/java/io/trino/connector/ConnectorServices.java#L109)、[TableProceduresRegistry.java](../../core/trino-main/src/main/java/io/trino/metadata/TableProceduresRegistry.java#L33) | `getTableProcedures、resolve` | 表过程注册与查找，JDBC 侧实现另见 C12 | [M08](#m08) · [T04](#t04) [T12](#t12) [T13](#t13) |
 | <a id="r04"></a>**R04** | [StatementAnalyzer.java](../../core/trino-main/src/main/java/io/trino/sql/analyzer/StatementAnalyzer.java#L935)、[Analyzer.java](../../core/trino-main/src/main/java/io/trino/sql/analyzer/Analyzer.java#L105)、[AccessControl.java](../../core/trino-main/src/main/java/io/trino/security/AccessControl.java#L652) | `Visitor.visitAnalyze`、`analyze`、`checkCanSelectFromColumns`、`checkCanInsertIntoTable`、`getRowFilters`、`getColumnMasks` | 以原生 ANALYZE 授权为对照。托管过程在 C13、C06 及 M03 显式核实 D22，不能默认继承授权 | [M09](#m09) · [T05](#t05) |
@@ -843,12 +845,12 @@ C01、C02 已在 1.1 实现，链接指向实际方法。其余条目的链接�
 
 ### A.4　测试文件与用例反查
 
-T01–T30 按验证场景分组，按[测试层次](acceptance.md#test-levels)选择执行时机。各组的输入与断言见下表，已执行的范围见[实测证据](acceptance.md#results)。例如 T03 的行数部分在 1.2 验证，列组替换留给 1.5。T06 中状态机时序与取消用例放在现有状态机测试，载荷和移交用例放在新测试类。 T11–T30 的方法是拟议测试入口，[验收矩阵](acceptance.md#sep-tests)给出环境、操作及预期，同一场景可由多类测试共同覆盖。
+T01–T30 按验证场景分组，按[测试层次](acceptance.md#test-levels)选择执行时机。各组的输入与断言见下表，已执行的范围见[实测证据](acceptance.md#results)。例如 T03 的行数部分在 1.2 验证，列组替换留给 1.5。T06 中状态机时序与取消用例放在现有状态机测试，载荷和移交用例放在新测试类。 T11–T30 中未在[本轮交接](../handover/phase1/P1-01-iteration.md)落地的方法为拟议测试入口，[验收矩阵](acceptance.md#sep-tests)给出环境、操作及预期，同一场景可由多类测试共同覆盖。
 
 | 编号 | 测试位置与动作 | 拟增测试方法 | 输入与断言 | 模块 |
 | --- | --- | --- | --- | --- |
 | <a id="t01"></a>**T01** | 新增 `YT/TestMySqlManagedStatisticsMetadata.java` | `testBaseRelationIdentity`、`testRejectSyntheticRelation`、`testProjectionBinding`、`testOriginalSchema`、`testUnsupportedColumn`、`testControlledIdentities` | 同名异对象、过滤、限制、Join、视图、分区、裁列、原列完整性和真实身份联调。再跑 [TestJdbcTableHandle.testEquivalence](../../plugin/trino-base-jdbc/src/test/java/io/trino/plugin/jdbc/TestJdbcTableHandle.java#L40) | [M01](#m01) [M13](#m13) [M19](#m19) |
-| <a id="t02"></a>**T02** | 新增 `GT/managedstats/TestManagedStatisticsScope.java`、`TestManagedStatisticsConfig.java`，与 T01 联调 | `testEquivalentReaders`、`testScopeIsolation`、`testStaleMapping`、`testMappingCannotGrantAccess`、`testInvalidManifest`、`testKeyDimensions`、`testClusterCatalogAndProxy`、`testRebuildAndProjection`、`testRemoteComponents`、`testDefaults`、`testExplicitPropertyMappings` | 受控时钟测到期边界。参数化改变集群、租户、过滤、掩码、代理和代次。核对授权及键，禁止跨范围缓存命中 | [M02](#m02) [M03](#m03) [M19](#m19) |
+| <a id="t02"></a>**T02** | 新增 `GT/managedstats/TestManagedStatisticsScope.java`、`TestManagedStatisticsConfig.java`，与 T01 联调 | `testEquivalentReaders`、`testScopeIsolation`、`testStaleMapping`、`testMappingCannotGrantAccess`、`testInvalidManifest`、`testKeyDimensions`、`testClusterCatalogAndProxy`、`testRebuildAndProjection`、`testRemoteComponents`、`testSelfAssertion`、`testInvalidatedGeneration`、`testDefaults`、`testExplicitPropertyMappings` | 受控时钟测到期边界。参数化改变集群、租户、过滤、掩码、代理和代次。核对授权及键，禁止跨范围缓存命中 | [M02](#m02) [M03](#m03) [M19](#m19) |
 | <a id="t03"></a>**T03** | [TestPostgresManagedStatisticsStore.java](../../core/trino-main/src/test/java/io/trino/managedstats/TestPostgresManagedStatisticsStore.java) | `testRoundTrip`、`testAtomicRollback`、`testDuplicateAndConflict`、`testOlderBatchFinishesLast`、`testLostAcknowledgement`、`testBatchIdFormat`、`testMixedBatchWithInvalidUuid`、`testConfirmBatchWithInvalidUuid` 等见[测试映射](../P1-02.md#t03)。`testReplaceColumnGroup` 留给 1.5 | 用真实 PostgreSQL 两连接和屏障验证提交边界，复核丢失回执、旧批晚到、范围隔离与超时 | [M04](#m04) [M05](#m05) [M06](#m06) [M07](#m07) [M16](#m16) [M20](#m20) [M22](#m22) |
 | <a id="t04"></a>**T04** | 扩展 `YT/TestMySqlManagedStatisticsMetadata.java`（与 T01 同文件） | `testCollectStatisticsProperties`、`testRowCountDescriptor`。`testSingleColumnDescriptor` 留给 1.5 | 对照裸 ANALYZE，验证未知模式、类型和指标声明。1.3 拒绝指定列，1.5 补验空清单、重复或未知列。回归 [TestAnalyzer.testAnalyze](../../core/trino-main/src/test/java/io/trino/sql/analyzer/TestAnalyzer.java#L3575) | [M08](#m08) [M10](#m10) [M16](#m16) |
 | <a id="t05"></a>**T05** | 新增 `YT/TestMySqlCollectStatistics.java` | `testPublishRowCount`、`testDeniedRead`、`testDeniedInsert`、`testRestrictedMaintainer`、`testRejectExplicitTransaction`、`testDisabledStoreAccess` | 真实 MySQL 与独立统计库。撤权、代理或身份未知及显式事务均拒绝，旧版保留。空表为零，行数与 COUNT 一致，关闭时统计库零访问 | [M09](#m09) [M10](#m10) [M11](#m11) |
@@ -861,8 +863,8 @@ T01–T30 按验证场景分组，按[测试层次](acceptance.md#test-levels)�
 | <a id="t12"></a>**T12** | `YT/TestMySqlCollectStatistics.java` | `testProcedureRegistration` | [表过程注册](acceptance.md#at12) · 真实 MySQL 插件 | [M08](#m08) |
 | <a id="t13"></a>**T13** | `YT/TestMySqlCollectStatistics.java` | `testNativeCompatibility` | [原生兼容](acceptance.md#at13) · JDBC、MySQL、核心回归 | [M08](#m08) [M09](#m09) [M10](#m10) [M11](#m11) [M19](#m19) |
 | <a id="t14"></a>**T14** | `YT/TestMySqlCollectStatistics.java` | `testExperimentalArguments` | [参数与默认语义](acceptance.md#at14) · 分析器与 MySQL | [M08](#m08) [M10](#m10) [M16](#m16) |
-| <a id="t15"></a>**T15** | `YT/TestMySqlManagedStatisticsIdentity.java` | `testFixedVisibility` | [固定账号和权限](acceptance.md#at15) · 真实 MySQL 与访问控制 | [M02](#m02) [M03](#m03) [M09](#m09) [M12](#m12) [M19](#m19) |
-| <a id="t16"></a>**T16** | `YT/TestMySqlManagedStatisticsIdentity.java` | `testRejectImpersonation` | [代理与凭据](acceptance.md#at16) · 真实连接与受控注入 | [M02](#m02) [M09](#m09) [M19](#m19) |
+| <a id="t15"></a>**T15** | `YT/TestMySqlManagedStatisticsMetadata.java` | `testControlledIdentities`，正式过程撤权待 M09 | [固定账号和权限](acceptance.md#at15) · 真实 MySQL 与访问控制 | [M02](#m02) [M03](#m03) [M09](#m09) [M12](#m12) [M19](#m19) |
+| <a id="t16"></a>**T16** | `GT/server/TestQuerySessionSupplier.java`、`YT/TestMySqlManagedStatisticsIdentityVerifier.java` | `testDirectAuthentication`、`testCredentialOverride`、`testReusedConnectionRoleDrift` | [代理与凭据](acceptance.md#at16) · 真实连接与受控注入 | [M02](#m02) [M09](#m09) [M19](#m19) |
 | <a id="t17"></a>**T17** | `YT/TestMySqlManagedStatisticsDdl.java` | `testDropAndRecreate` | [同名重建](acceptance.md#at17) · MySQL 与 PostgreSQL | [M20](#m20) [M21](#m21) [M22](#m22) |
 | <a id="t18"></a>**T18** | `YT/TestMySqlManagedStatisticsDdl.java` | `testTableAndColumnDdl` | [表与列 DDL](acceptance.md#at18) · 双数据库 | [M20](#m20) [M21](#m21) |
 | <a id="t19"></a>**T19** | `YT/TestMySqlManagedStatisticsDdl.java` | `testSchemaAndCatalogDdl` | [schema 与 catalog](acceptance.md#at19) · 静态及动态 catalog | [M20](#m20) [M21](#m21) |
@@ -870,13 +872,13 @@ T01–T30 按验证场景分组，按[测试层次](acceptance.md#test-levels)�
 | <a id="t21"></a>**T21** | `YT/TestMySqlManagedStatisticsDdl.java` | `testFailedDdl` | [DDL 失败](acceptance.md#at21) · 真实双库及故障注入 | [M20](#m20) [M21](#m21) [M22](#m22) |
 | <a id="t22"></a>**T22** | `GT/managedstats/TestManagedStatisticsPublication.java` | `testPlanningHasNoSideEffects` | [计划无副作用](acceptance.md#at22) · 分析器、逻辑和分布式计划 | [M08](#m08) [M09](#m09) [M10](#m10) [M11](#m11) |
 | <a id="t23"></a>**T23** | `YT/TestMySqlCollectStatistics.java` | `testAggregationLocation` | [聚合执行位置](acceptance.md#at23) · 真实 MySQL | [M10](#m10) [M16](#m16) [M19](#m19) |
-| <a id="t24"></a>**T24** | `YT/TestMySqlCollectStatistics.java` | `testResourceRelease` | [资源回收](acceptance.md#at24) · 实际连接及故障注入 | [M11](#m11) [M19](#m19) |
+| <a id="t24"></a>**T24** | `YT/TestMySqlManagedStatisticsIdentityVerifier.java`、后续 `TestMySqlCollectStatistics.java` | `testDisconnectBeforeExecution`、`testUnsafeReconnectAndCancellation`，全链 `testResourceRelease` 待联调 | [资源回收](acceptance.md#at24) · 实际连接及故障注入 | [M11](#m11) [M19](#m19) |
 | <a id="t25"></a>**T25** | `GT/managedstats/TestManagedStatisticsPublication.java` | `testCancelBetweenCommits` | [提交后取消](acceptance.md#at25) · 受控 future 与 PostgreSQL | [M11](#m11) |
 | <a id="t26"></a>**T26** | `GT/managedstats/TestManagedStatisticsPublication.java` | `testBoundedReconciliation` | [结果未知](acceptance.md#at26) · 真实 PostgreSQL、可控时钟 | [M06](#m06) [M07](#m07) [M11](#m11) [M22](#m22) |
-| <a id="t27"></a>**T27** | `YT/TestMySqlManagedStatisticsIdentity.java` | `testSameCatalogDifferentServer` | [切换数据源](acceptance.md#at27) · 两个独立 MySQL 实例 | [M01](#m01) [M03](#m03) [M19](#m19) [M20](#m20) [M21](#m21) |
+| <a id="t27"></a>**T27** | `YT/TestMySqlManagedStatisticsIdentityVerifier.java`、`TestMySqlManagedStatisticsTaskRetry.java` | `testSameNameDifferentServer`、`testBindingAcrossRetries`，登记换代待联调 | [切换数据源](acceptance.md#at27) · 两个独立 MySQL 实例 | [M01](#m01) [M03](#m03) [M19](#m19) [M20](#m20) [M21](#m21) |
 | <a id="t28"></a>**T28** | `GT/managedstats/TestManagedStatisticsRecovery.java` | `testRecoveryAfterRestart` | [重启恢复](acceptance.md#at28) · PostgreSQL 与协调端重启 | [M11](#m11) [M20](#m20) [M21](#m21) [M22](#m22) |
 | <a id="t29"></a>**T29** | `YT/TestMySqlManagedStatisticsDdl.java` | `testReenableAfterDdl` | [关闭与再启用](acceptance.md#at29) · 双数据库 | [M08](#m08) [M12](#m12) [M20](#m20) [M21](#m21) |
-| <a id="t30"></a>**T30** | `YT/TestMySqlManagedStatisticsIdentity.java` | `testBindingAcrossRetries` | [执行约束传递](acceptance.md#at30) · 分布式 MySQL 与重试注入 | [M10](#m10) [M16](#m16) [M19](#m19) |
+| <a id="t30"></a>**T30** | `YT/TestMySqlManagedStatisticsTaskRetry.java`、`TestMySqlManagedStatisticsIdentityVerifier.java` | `testBindingAcrossRetries`、`testProtectedPushdownAndRetry`，正式采集待联调 | [执行约束传递](acceptance.md#at30) · 分布式 MySQL 与重试注入 | [M10](#m10) [M16](#m16) [M19](#m19) |
 
 ### A.5　实际改动如何回填
 

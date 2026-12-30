@@ -19,6 +19,7 @@ import io.trino.managedstats.ManagedStatisticsConfig;
 import io.trino.managedstats.ManagedStatisticsScope;
 import io.trino.managedstats.ManagedStatisticsScope.Denial;
 import io.trino.managedstats.ManagedStatisticsScope.KeyResult;
+import io.trino.managedstats.ManagedStatisticsScope.ObjectVersion;
 import io.trino.managedstats.ManagedStatisticsScope.Operation;
 import io.trino.managedstats.ManagedStatisticsScope.Resolution;
 import io.trino.managedstats.ManagedStatisticsScope.Scope;
@@ -44,9 +45,9 @@ import io.trino.plugin.jdbc.RemoteTableName;
 import io.trino.plugin.jdbc.TypeHandlingJdbcConfig;
 import io.trino.plugin.jdbc.TypeHandlingJdbcSessionProperties;
 import io.trino.plugin.jdbc.logging.RemoteQueryModifier;
-import io.trino.security.SecurityContext;
 import io.trino.spi.connector.ConnectorSession;
 import io.trino.spi.connector.ConnectorTableHandle;
+import io.trino.spi.connector.ManagedStatisticsBinding.Source;
 import io.trino.spi.connector.ManagedStatisticsTarget;
 import io.trino.spi.connector.ManagedStatisticsTarget.ColumnBinding;
 import io.trino.spi.connector.SchemaTableName;
@@ -62,9 +63,6 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.Connection;
-import java.sql.ResultSet;
-import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -72,12 +70,19 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Stream;
 
 import static io.trino.managedstats.ManagedStatisticsScope.Operation.MAINTAIN;
 import static io.trino.managedstats.ManagedStatisticsScope.Operation.READ;
+import static io.trino.plugin.mysql.TestMySqlManagedStatisticsIdentityVerifier.source;
+import static io.trino.plugin.mysql.TestMySqlManagedStatisticsIdentityVerifier.verifier;
+import static io.trino.server.security.TestingVerifiedAuthentication.verifiedAuthentication;
 import static io.trino.spi.type.DoubleType.DOUBLE;
 import static io.trino.spi.type.IntegerType.INTEGER;
+import static io.trino.testing.TestingAccessControlManager.TestingPrivilegeType.INSERT_TABLE;
+import static io.trino.testing.TestingAccessControlManager.TestingPrivilegeType.SELECT_COLUMN;
+import static io.trino.testing.TestingAccessControlManager.privilege;
 import static io.trino.testing.TestingConnectorSession.SESSION;
 import static io.trino.type.InternalTypeManager.TESTING_TYPE_MANAGER;
 import static java.time.ZoneOffset.UTC;
@@ -94,17 +99,20 @@ public class TestMySqlManagedStatisticsMetadata
     private static final JdbcTableHandle BASE = table("item");
 
     private TestingMySqlServer server;
+    private Source source;
     private MySqlClient client;
     private MySqlMetadata metadata;
 
     @BeforeAll
     void setUp()
+            throws Exception
     {
         server = new TestingMySqlServer();
         server.execute("CREATE TABLE tpch.item (i_item_sk BIGINT, i_manager_id BIGINT)");
         server.execute("CREATE TABLE tpch.other LIKE tpch.item");
         server.execute("CREATE VIEW tpch.item_view AS SELECT * FROM tpch.item");
         server.execute("CREATE TABLE tpch.partitioned_item (id INT) PARTITION BY HASH(id) PARTITIONS 2");
+        source = source(server);
         client = new MySqlClient(
                 new BaseJdbcConfig(),
                 new JdbcStatisticsConfig(),
@@ -112,7 +120,8 @@ public class TestMySqlManagedStatisticsMetadata
                 new DefaultQueryBuilder(RemoteQueryModifier.NONE),
                 TESTING_TYPE_MANAGER,
                 new DefaultIdentifierMapping(),
-                RemoteQueryModifier.NONE);
+                RemoteQueryModifier.NONE,
+                Optional.of(verifier(server, source)));
         metadata = new MySqlMetadata(client, client, Set.of());
     }
 
@@ -126,6 +135,7 @@ public class TestMySqlManagedStatisticsMetadata
     void testBaseRelationIdentity()
     {
         assertThat(new DefaultJdbcMetadata(client, true, Set.of()).getManagedStatisticsTarget(SESSION, BASE)).isEmpty();
+        assertThat(new DefaultJdbcMetadata(client, true, Set.of()).getManagedStatisticsBinding(SESSION, BASE)).isEmpty();
         JdbcTableHandle other = table("other");
         // Native JDBC equality intentionally ignores the remote name.
         assertThat(other).isEqualTo(BASE);
@@ -191,6 +201,7 @@ public class TestMySqlManagedStatisticsMetadata
         List<ColumnBinding> bindings = target(project(List.of(manager))).orElseThrow().columns();
         assertThat(bindings).extracting(ColumnBinding::name).containsExactly("i_item_sk", "i_manager_id");
         assertThat(bindings.getFirst().handle()).isEmpty();
+        assertThat(metadata.getManagedStatisticsBinding(SESSION, project(List.of(manager))).orElseThrow().target().columns()).isEqualTo(bindings);
         assertThat(bindings.getLast().handle().orElseThrow()).isSameAs(manager);
         assertThat(target(project(List.of(manager, manager)))).isEmpty();
         assertThat(target(project(List.of(new JdbcColumnHandle("computed", manager.getJdbcTypeHandle(), manager.getColumnType()))))).isEmpty();
@@ -206,16 +217,20 @@ public class TestMySqlManagedStatisticsMetadata
                 {"tables":[
                   {"user":"W","privileges":["SELECT","INSERT"]},
                   {"user":"R","privileges":["SELECT"]},
-                  {"user":"X","privileges":["SELECT"],"filter":"i_item_sk > 1"}
+                  {"user":"X","privileges":["SELECT"],"filter":"i_item_sk > 1"},
+                  {"user":"masked","privileges":["SELECT"],"columns":[{"name":"i_manager_id","mask":"0"}]},
+                  {"user":"partial","privileges":["SELECT"],"columns":[{"name":"i_manager_id","allow":false}]}
                 ]}
                 """);
         try (QueryRunner runner = MySqlQueryRunner.builder(server)
-                .setWorkerCount(1)
+                .setWorkerCount(2)
                 .setSystemAccessControl(FileBasedSystemAccessControl.NAME, Map.of("security.config-file", rules.toString()))
                 .build()) {
             Session writer = session(runner, "W");
             Session reader = session(runner, "R");
             Session filtered = session(runner, "X");
+            Session masked = session(runner, "masked");
+            Session partial = session(runner, "partial");
             server.execute("CREATE TABLE tpch.scope_item LIKE tpch.item");
             runner.execute(writer, "INSERT INTO scope_item VALUES (1, 10), (2, 20)");
             assertThatThrownBy(() -> runner.execute(reader, "INSERT INTO scope_item VALUES (3, 30)"))
@@ -224,25 +239,22 @@ public class TestMySqlManagedStatisticsMetadata
             assertThat(runner.execute(reader, "SELECT count(*) FROM scope_item").getOnlyValue()).isEqualTo(2L);
             assertThat(runner.execute(filtered, "SELECT count(*) FROM scope_item").getOnlyValue()).isEqualTo(1L);
 
-            // The three Trino users share a fixed MySQL account in this isolated catalog.
-            // Verify it directly before using it as proxy evidence, independently of the file.
-            String proxy;
-            try (Connection connection = server.createConnection();
-                    Statement statement = connection.createStatement();
-                    ResultSet result = statement.executeQuery("SELECT CURRENT_USER()")) {
-                assertThat(result.next()).isTrue();
-                proxy = result.getString(1);
-                assertThat(proxy).isEqualTo(server.getUsername() + "@%");
-            }
+            assertThat(runner.execute(masked, "SELECT sum(i_manager_id) FROM scope_item").getOnlyValue()).isEqualTo(0L);
+            assertThat(runner.execute(partial, "SELECT sum(i_item_sk) FROM scope_item").getOnlyValue()).isEqualTo(3L);
+            assertThatThrownBy(() -> runner.execute(partial, "SELECT i_manager_id FROM scope_item")).hasMessageContaining("Cannot select");
+
+            // The test catalog pins the expected source. Each binding is checked on the
+            // connection reading these columns, independently of the administrator file.
             String catalogId = runner.inTransaction(writer, session -> runner.getPlannerContext().getMetadata().getCatalogHandle(session, "mysql").orElseThrow().getId());
-            String rows = Stream.of("W", "R", "X")
+            String rows = Stream.of("W", "R", "X", "masked", "partial")
                     .map(user -> """
                                  {"subject":{"user":"%s","catalogId":"%s","schema":"tpch","table":"scope_item"},
                                   "remoteCatalog":"tpch","remoteSchema":null,"remoteTable":"scope_item",
                                   "tenantId":"test","rowPolicyVersion":"1","columnMaskVersion":"1",
-                                  "proxyScope":"%s","accessScopeId":"full","maintenance":%s,
+                                  "identityMode":"FIXED","source":{"version":"source-1","instanceId":"%s","account":"%s","roles":"NONE"},
+                                  "accessScopeId":"full","maintenance":%s,
                                   "validFrom":"2026-12-13T00:00:00Z","validUntil":"2026-12-13T01:00:00Z","dataEpoch":"load-1"}
-                                 """.formatted(user, catalogId, server.getUsername() + "@%", user.equals("W")))
+                                 """.formatted(user, catalogId, source.instanceId(), source.account(), user.equals("W")))
                     .collect(joining(","));
             String json =
                     """
@@ -252,32 +264,52 @@ public class TestMySqlManagedStatisticsMetadata
             ManagedStatisticsConfig config = new ManagedStatisticsConfig().setEnabled(true).setClusterId("test").setScopeFile(file.toFile());
             Clock clock = Clock.fixed(Instant.parse("2026-12-13T00:30:00Z"), UTC);
             ManagedStatisticsScope mapping = ManagedStatisticsScope.load(config, clock);
-            KeyResult key = resolve(runner, writer, mapping, proxy, MAINTAIN);
+            KeyResult key = resolve(runner, writer, mapping, MAINTAIN);
             assertThat(key).isInstanceOf(ScopeKey.class);
-            assertThat(resolve(runner, reader, mapping, proxy, READ)).isEqualTo(key);
-            assertThat(resolve(runner, filtered, mapping, proxy, READ)).isEqualTo(Denial.ROW_FILTER);
-            assertThat(resolve(runner, reader, mapping, proxy, READ)).isEqualTo(key);
+            assertThat(resolve(runner, reader, mapping, READ)).isEqualTo(key);
+            assertThat(resolve(runner, reader, mapping, MAINTAIN)).isEqualTo(Denial.MAINTENANCE_DENIED);
+            assertThat(resolve(runner, Session.builder(reader).setIdentity(Identity.ofUser("R")).build(), mapping, READ)).isEqualTo(Denial.UNVERIFIED_IDENTITY);
+            assertThat(resolve(runner, filtered, mapping, READ)).isEqualTo(Denial.ROW_FILTER);
+            assertThat(resolve(runner, masked, mapping, READ)).isEqualTo(Denial.COLUMN_MASK);
+            assertThat(resolve(runner, partial, mapping, READ)).isEqualTo(Denial.ACCESS_DENIED);
+            Files.writeString(file, json.replace("\"maintenance\":false", "\"maintenance\":true"));
+            assertThat(resolve(runner, reader, ManagedStatisticsScope.load(config, clock), MAINTAIN)).isEqualTo(Denial.ACCESS_DENIED);
+            assertThat(resolve(runner, reader, mapping, READ)).isEqualTo(key);
+
+            // Recheck the same writer after each privilege change, without changing the source.
+            for (var revoked : List.of(privilege("W", "scope_item", INSERT_TABLE), privilege("W", "scope_item.i_manager_id", SELECT_COLUMN))) {
+                runner.getAccessControl().deny(revoked);
+                try {
+                    assertThat(resolve(runner, writer, mapping, MAINTAIN)).isEqualTo(Denial.ACCESS_DENIED);
+                }
+                finally {
+                    runner.getAccessControl().reset();
+                }
+                assertThat(resolve(runner, writer, mapping, MAINTAIN)).isEqualTo(key);
+            }
+            Files.writeString(file, json.replace("\"maintenance\":true", "\"maintenance\":false"));
+            assertThat(resolve(runner, writer, ManagedStatisticsScope.load(config, clock), MAINTAIN)).isEqualTo(Denial.MAINTENANCE_DENIED);
 
             // Revoke before recreating the object. Identical DDL alone cannot detect this transition.
             Files.writeString(file, json.replace(rows, ""));
-            assertThat(resolve(runner, reader, ManagedStatisticsScope.load(config, clock), proxy, READ)).isEqualTo(Denial.MISSING_MAPPING);
+            assertThat(resolve(runner, reader, ManagedStatisticsScope.load(config, clock), READ)).isEqualTo(Denial.MISSING_MAPPING);
             server.execute("DROP TABLE tpch.scope_item");
             server.execute("CREATE TABLE tpch.scope_item LIKE tpch.item");
             assertThat(runner.execute(reader, "SELECT count(*) FROM scope_item").getOnlyValue()).isEqualTo(0L);
             Files.writeString(file, json.replace("load-1", "load-2"));
-            assertThat(resolve(runner, reader, ManagedStatisticsScope.load(config, clock), proxy, READ)).isInstanceOf(ScopeKey.class).isNotEqualTo(key);
+            assertThat(resolve(runner, reader, ManagedStatisticsScope.load(config, clock), READ)).isInstanceOf(ScopeKey.class).isNotEqualTo(key);
         }
     }
 
-    private KeyResult resolve(QueryRunner runner, Session user, ManagedStatisticsScope mapping, String proxy, Operation operation)
+    private KeyResult resolve(QueryRunner runner, Session user, ManagedStatisticsScope mapping, Operation operation)
     {
         return runner.inTransaction(user, session -> {
             TableHandle handle = runner.getPlannerContext().getMetadata().getTableHandle(session, new QualifiedObjectName("mysql", "tpch", "scope_item")).orElseThrow();
             // Exercise the real connector handle without installing the M08 metadata factory.
-            ManagedStatisticsTarget target = metadata.getManagedStatisticsTarget(session.toConnectorSession(handle.catalogHandle()), handle.connectorHandle()).orElseThrow();
-            Resolution resolution = mapping.resolve(runner.getAccessControl(), SecurityContext.of(session), handle.catalogHandle(), target, Optional.of(proxy), operation);
+            var binding = metadata.getManagedStatisticsBinding(session.toConnectorSession(handle.catalogHandle()), handle.connectorHandle());
+            Resolution resolution = mapping.resolve(runner.getAccessControl(), session, handle.catalogHandle(), binding, operation);
             return switch (resolution) {
-                case Scope scope -> mapping.keyFor(target, scope);
+                case Scope scope -> mapping.keyFor(scope, new ObjectVersion(scope.object(), new UUID(0, 2), 1));
                 case Denial denial -> denial;
             };
         });
@@ -285,7 +317,13 @@ public class TestMySqlManagedStatisticsMetadata
 
     private static Session session(QueryRunner runner, String user)
     {
-        return Session.builder(runner.getDefaultSession()).setIdentity(Identity.ofUser(user)).setOriginalIdentity(Identity.ofUser(user)).build();
+        // Only the authentication boundary is a fixture. Trino access checks and MySQL
+        // connection verification run on the real test services.
+        return Session.builder(runner.getDefaultSession())
+                .setIdentity(Identity.ofUser(user))
+                .setOriginalIdentity(Identity.ofUser(user))
+                .setDirectAuthentication(verifiedAuthentication(user))
+                .build();
     }
 
     private Optional<ManagedStatisticsTarget> target(ConnectorTableHandle handle)

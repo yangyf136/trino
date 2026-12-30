@@ -106,6 +106,7 @@ public class JdbcPageSourceProvider
                     memoryContext);
         }
 
+        checkArgument(tableHandle.getRequiredSource().isEmpty(), "Cannot merge a protected scan");
         return createMergePageSource(session, jdbcSplit, jdbcColumns, tableHandle, mergeRowId, memoryContext);
     }
 

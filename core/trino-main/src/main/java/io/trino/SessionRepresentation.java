@@ -377,6 +377,7 @@ public final class SessionRepresentation
                 clientTransactionSupport,
                 toIdentity(extraCredentials),
                 toOriginalIdentity(extraCredentials),
+                Optional.empty(),
                 source,
                 catalog,
                 schema,

@@ -18,6 +18,7 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import io.trino.Session;
 import io.trino.client.ProtocolHeaders;
+import io.trino.server.security.VerifiedAuthentication;
 import io.trino.spi.security.Identity;
 import io.trino.spi.security.SelectedRole;
 import io.trino.spi.session.ResourceEstimates;
@@ -41,6 +42,7 @@ public class SessionContext
     private final Optional<String> path;
 
     private final Optional<Identity> authenticatedIdentity;
+    private final Optional<VerifiedAuthentication> authentication;
     private final Identity identity;
     private final Identity originalIdentity;
     private final SelectedRole selectedRole;
@@ -71,6 +73,7 @@ public class SessionContext
             Optional<String> schema,
             Optional<String> path,
             Optional<Identity> authenticatedIdentity,
+            Optional<VerifiedAuthentication> authentication,
             Identity identity,
             Identity originalIdentity,
             SelectedRole selectedRole,
@@ -95,6 +98,7 @@ public class SessionContext
         this.catalog = requireNonNull(catalog, "catalog is null");
         this.schema = requireNonNull(schema, "schema is null");
         this.path = requireNonNull(path, "path is null");
+        this.authentication = requireNonNull(authentication, "authentication is null");
         this.authenticatedIdentity = requireNonNull(authenticatedIdentity, "authenticatedIdentity is null");
         this.identity = requireNonNull(identity, "identity is null");
         this.originalIdentity = requireNonNull(originalIdentity, "originalIdentity is null");
@@ -127,6 +131,13 @@ public class SessionContext
     public Optional<Identity> getAuthenticatedIdentity()
     {
         return authenticatedIdentity;
+    }
+
+    public Optional<VerifiedAuthentication> getDirectAuthentication()
+    {
+        // Preserve both links even if the final user happens to match the authenticated user.
+        return authentication.filter(proof -> authenticatedIdentity.filter(proof::matches).isPresent() &&
+                proof.matches(originalIdentity) && proof.matches(identity));
     }
 
     public Identity getIdentity()
@@ -249,6 +260,7 @@ public class SessionContext
                 schema,
                 path,
                 authenticatedIdentity,
+                authentication,
                 identity,
                 originalIdentity,
                 selectedRole,
@@ -292,6 +304,7 @@ public class SessionContext
                 session.getCatalog(),
                 session.getSchema(),
                 Optional.of(session.getPath().getRawPath()),
+                Optional.empty(),
                 Optional.empty(),
                 session.getIdentity(),
                 session.getOriginalIdentity(),

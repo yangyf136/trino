@@ -292,6 +292,8 @@ public class MySqlClient
         return new DomainPushdownResult(simplifiedDomain, domain);
     };
 
+    private final Optional<MySqlManagedStatisticsIdentityVerifier> statisticsVerifier;
+
     @Inject
     public MySqlClient(
             BaseJdbcConfig config,
@@ -302,9 +304,23 @@ public class MySqlClient
             IdentifierMapping identifierMapping,
             RemoteQueryModifier queryModifier)
     {
+        this(config, statisticsConfig, connectionFactory, queryBuilder, typeManager, identifierMapping, queryModifier, Optional.empty());
+    }
+
+    MySqlClient(
+            BaseJdbcConfig config,
+            JdbcStatisticsConfig statisticsConfig,
+            ConnectionFactory connectionFactory,
+            QueryBuilder queryBuilder,
+            TypeManager typeManager,
+            IdentifierMapping identifierMapping,
+            RemoteQueryModifier queryModifier,
+            Optional<MySqlManagedStatisticsIdentityVerifier> statisticsVerifier)
+    {
         super("`", connectionFactory, queryBuilder, config.getJdbcTypesMappedToVarchar(), identifierMapping, queryModifier, true);
         this.jsonType = typeManager.getType(new TypeDescriptor(StandardTypes.JSON));
         this.statisticsEnabled = statisticsConfig.isEnabled();
+        this.statisticsVerifier = requireNonNull(statisticsVerifier, "statisticsVerifier is null");
 
         this.connectorExpressionRewriter = JdbcConnectorExpressionRewriterBuilder.newBuilder()
                 .addStandardRules(this::quoted)
@@ -445,6 +461,24 @@ public class MySqlClient
             // attempts to drain the connection by reading all the results.
             connection.abort(directExecutor());
         }
+    }
+
+    Optional<MySqlManagedStatisticsIdentityVerifier> statisticsVerifier()
+    {
+        return statisticsVerifier;
+    }
+
+    @Override
+    protected Connection openVerifiedConnection(ConnectorSession session, String requiredSource)
+            throws SQLException
+    {
+        return statisticsVerifier.orElseThrow(() -> new SQLException("Managed statistics source verification unavailable"))
+                .openVerifiedConnection(session, requiredSource);
+    }
+
+    List<JdbcColumnHandle> readVerifiedColumns(ConnectorSession session, Connection connection, SchemaTableName table, RemoteTableName remote)
+    {
+        return declareUtcZone(readTableColumns(session, connection, table, remote));
     }
 
     @Override
@@ -1274,7 +1308,9 @@ public class MySqlClient
         checkArgument(table.isNamedRelation(), "Relation is not a table: %s", table);
 
         log.debug("Reading statistics for %s", table);
-        try (Connection connection = connectionFactory.openConnection(session);
+        try (Connection connection = table.getRequiredSource().isPresent()
+                ? openVerifiedConnection(session, table.getRequiredSource().orElseThrow())
+                : connectionFactory.openConnection(session);
                 Handle handle = Jdbi.open(connection)) {
             StatisticsDao statisticsDao = new StatisticsDao(handle);
 

@@ -27,6 +27,8 @@ import java.util.OptionalLong;
 
 import static io.trino.plugin.jdbc.MetadataUtil.TABLE_CODEC;
 import static io.trino.plugin.jdbc.MetadataUtil.assertJsonRoundTrip;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class TestJdbcTableHandle
 {
@@ -34,6 +36,18 @@ public class TestJdbcTableHandle
     public void testJsonRoundTrip()
     {
         assertJsonRoundTrip(TABLE_CODEC, new JdbcTableHandle(new SchemaTableName("schema", "table"), new RemoteTableName(Optional.of("jdbcCatalog"), Optional.of("jdbcSchema"), "jdbcTable"), Optional.empty()));
+    }
+
+    @Test
+    void testRequiredSource()
+    {
+        JdbcTableHandle plain = new JdbcTableHandle(new SchemaTableName("schema", "table"), new RemoteTableName(Optional.of("catalog"), Optional.empty(), "table"), Optional.empty());
+        JdbcTableHandle protectedTable = plain.withRequiredSource("source-a", ImmutableList.of());
+        assertJsonRoundTrip(TABLE_CODEC, protectedTable);
+        assertThat(protectedTable).isNotEqualTo(plain).isNotEqualTo(plain.withRequiredSource("source-b", ImmutableList.of()));
+        assertThat(protectedTable.intersectedWithConstraint(TupleDomain.none()).getRequiredSource()).contains("source-a");
+        assertThat(protectedTable.toString()).doesNotContain("source-a");
+        assertThatThrownBy(() -> protectedTable.withRequiredSource("source-b", ImmutableList.of())).isInstanceOf(IllegalStateException.class);
     }
 
     @Test

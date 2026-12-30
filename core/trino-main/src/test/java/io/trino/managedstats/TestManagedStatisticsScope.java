@@ -16,8 +16,10 @@ package io.trino.managedstats;
 import com.google.common.hash.Hashing;
 import io.airlift.configuration.secrets.SecretsResolver;
 import io.opentelemetry.api.OpenTelemetry;
+import io.trino.Session;
 import io.trino.connector.CatalogHandle;
 import io.trino.managedstats.ManagedStatisticsScope.Denial;
+import io.trino.managedstats.ManagedStatisticsScope.ObjectVersion;
 import io.trino.managedstats.ManagedStatisticsScope.Operation;
 import io.trino.managedstats.ManagedStatisticsScope.Resolution;
 import io.trino.managedstats.ManagedStatisticsScope.Scope;
@@ -26,10 +28,12 @@ import io.trino.plugin.base.security.DefaultSystemAccessControl;
 import io.trino.plugin.base.security.FileBasedSystemAccessControl;
 import io.trino.security.AccessControlConfig;
 import io.trino.security.AccessControlManager;
-import io.trino.security.SecurityContext;
 import io.trino.spi.NodeVersion;
 import io.trino.spi.QueryId;
 import io.trino.spi.connector.ColumnHandle;
+import io.trino.spi.connector.ConnectorTableHandle;
+import io.trino.spi.connector.ManagedStatisticsBinding;
+import io.trino.spi.connector.ManagedStatisticsBinding.Source;
 import io.trino.spi.connector.ManagedStatisticsTarget;
 import io.trino.spi.connector.ManagedStatisticsTarget.ColumnBinding;
 import io.trino.spi.connector.SchemaTableName;
@@ -52,22 +56,27 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 import static io.airlift.concurrent.MoreFutures.getFutureValue;
 import static io.trino.managedstats.ManagedStatisticsScope.Operation.MAINTAIN;
 import static io.trino.managedstats.ManagedStatisticsScope.Operation.READ;
+import static io.trino.server.security.TestingVerifiedAuthentication.verifiedAuthentication;
 import static io.trino.spi.type.BigintType.BIGINT;
 import static io.trino.spi.type.IntegerType.INTEGER;
 import static io.trino.testing.TestingEventListenerManager.emptyEventListenerManager;
+import static io.trino.testing.TestingSession.testSessionBuilder;
 import static io.trino.transaction.InMemoryTransactionManager.createTestTransactionManager;
 import static java.time.ZoneOffset.UTC;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class TestManagedStatisticsScope
 {
     private static final Instant START = Instant.parse("2026-12-13T00:00:00Z");
     private static final CatalogHandle CATALOG = CatalogHandle.fromId("mysql:normal:v1");
-    private static final Optional<String> PROXY = Optional.of("mysql-reader");
+    private static final Source SOURCE = new Source("source-1", new UUID(0, 1), "mysql-reader@%", "NONE");
+    private static final UUID OBJECT_ID = new UUID(0, 2);
     private static final ManagedStatisticsTarget TARGET = new ManagedStatisticsTarget(
             new SchemaTableName("tpch", "item"),
             Optional.of("tpch"),
@@ -124,8 +133,8 @@ public class TestManagedStatisticsScope
         assertThat(resolve(mapping, "R", READ)).isInstanceOf(Scope.class);
         assertThat(resolve(mapping, "R", MAINTAIN)).isEqualTo(Denial.MAINTENANCE_DENIED);
         assertThat(resolve(mapping, "X", READ)).isEqualTo(Denial.MISSING_MAPPING);
-        assertThat(mapping.resolve(access, context("R"), CATALOG, TARGET, Optional.empty(), READ)).isEqualTo(Denial.UNKNOWN_PROXY);
-        assertThat(mapping.resolve(access, context("R"), CATALOG, TARGET, Optional.of("other"), READ)).isEqualTo(Denial.PROXY_MISMATCH);
+        assertThat(mapping.resolve(access, context("R"), CATALOG, Optional.empty(), READ)).isEqualTo(Denial.UNVERIFIED_SOURCE);
+        assertThat(mapping.resolve(access, context("R"), CATALOG, binding(TARGET, new Source("other", SOURCE.instanceId(), SOURCE.account(), SOURCE.roles())), READ)).isEqualTo(Denial.SOURCE_MISMATCH);
     }
 
     @Test
@@ -159,6 +168,11 @@ public class TestManagedStatisticsScope
     {
         String row = entry("R");
         for (String json : List.of(
+                manifest(row.replace("FIXED", "PROXY")),
+                manifest(row.replace("source-1", "")),
+                manifest(row.replace("mysql-reader@%", "")),
+                manifest(row.replace("NONE", "")),
+                manifest(row.replace("00000000-0000-0000-0000-000000000001", "invalid")),
                 manifest(row, row.replace("tenant-1", "tenant-2")),
                 manifest(row.replace("\"maintenance\":false,", "")),
                 manifest(row.replace("tenant-1", "")),
@@ -188,8 +202,10 @@ public class TestManagedStatisticsScope
         byte[] copy = writer.encoded();
         copy[0] = 0;
         assertThat(writer).isEqualTo(key(mapping, "R", TARGET, READ));
-        // Independently encoded v1 fixture. Format changes require a new version.
-        assertThat(Hashing.sha256().hashBytes(writer.encoded()).toString()).isEqualTo("fa3a81108467b9103b3d6716b704ad478126eaae118d75b77b49ba05d539fe5d");
+        // The original v1 vector remains isolated. This v2 fixture is encoded independently.
+        assertThat(writer.encoded()[0]).isEqualTo((byte) 2);
+        assertThat(Hashing.sha256().hashBytes(writer.encoded()).toString()).isEqualTo("536e6a92764998e55b88b8ca6d39c53b5f5dd90035c847404abc2c1c2797d960");
+        assertThat(Hashing.sha256().hashBytes(writer.encoded()).toString()).isNotEqualTo("fa3a81108467b9103b3d6716b704ad478126eaae118d75b77b49ba05d539fe5d");
     }
 
     @ParameterizedTest
@@ -213,11 +229,11 @@ public class TestManagedStatisticsScope
         ManagedStatisticsScope cluster = load(json.replace("cluster-1", "cluster-2"), START, "cluster-2");
         assertThat(key(cluster, "R", TARGET, READ)).isNotEqualTo(original);
         ManagedStatisticsScope catalog = load(json.replace("normal:v1", "normal:v2"), START);
-        Scope catalogScope = (Scope) catalog.resolve(access, context("R"), CatalogHandle.fromId("mysql:normal:v2"), TARGET, PROXY, READ);
-        assertThat(catalog.keyFor(TARGET, catalogScope)).isNotEqualTo(original).isInstanceOf(ScopeKey.class);
+        Scope catalogScope = (Scope) catalog.resolve(access, context("R"), CatalogHandle.fromId("mysql:normal:v2"), binding(TARGET, SOURCE), READ);
+        assertThat(catalog.keyFor(catalogScope, version(catalogScope))).isNotEqualTo(original).isInstanceOf(ScopeKey.class);
         ManagedStatisticsScope proxy = load(json.replace("mysql-reader", "mysql-other"), START);
-        Scope proxyScope = (Scope) proxy.resolve(access, context("R"), CATALOG, TARGET, Optional.of("mysql-other"), READ);
-        assertThat(proxy.keyFor(TARGET, proxyScope)).isNotEqualTo(original).isInstanceOf(ScopeKey.class);
+        Scope proxyScope = (Scope) proxy.resolve(access, context("R"), CATALOG, binding(TARGET, new Source("source-1", SOURCE.instanceId(), "mysql-other@%", "NONE")), READ);
+        assertThat(proxy.keyFor(proxyScope, version(proxyScope))).isNotEqualTo(original).isInstanceOf(ScopeKey.class);
     }
 
     @Test
@@ -227,18 +243,19 @@ public class TestManagedStatisticsScope
         String json = manifest(entry("R"));
         ManagedStatisticsScope mapping = load(json, START);
         Scope scope = (Scope) resolve(mapping, "R", READ);
-        ScopeKey original = (ScopeKey) mapping.keyFor(TARGET, scope);
+        ScopeKey original = (ScopeKey) mapping.keyFor(scope, version(scope));
         ManagedStatisticsTarget projected = targetWithColumns(List.of(
                 new ColumnBinding("i_item_sk", BIGINT, Optional.of(new ColumnHandle() {})), TARGET.columns().getLast()));
         assertThat(key(mapping, "R", projected, READ)).isEqualTo(original);
         assertThat(key(mapping, "R", targetWithColumns(TARGET.columns().reversed()), READ)).isNotEqualTo(original);
         ManagedStatisticsTarget changed = targetWithColumns(List.of(TARGET.columns().getFirst(), new ColumnBinding("i_manager_id", INTEGER, Optional.empty())));
         assertThat(key(mapping, "R", changed, READ)).isNotEqualTo(original);
-        assertThat(mapping.keyFor(changed, scope)).isEqualTo(Denial.OBJECT_MISMATCH);
+        assertThat(scope.binding().target()).isSameAs(TARGET);
+        assertThat(scope.binding().target()).isNotSameAs(changed);
 
-        // Same name and identical DDL after a rebuild: only a new administrator epoch distinguishes it.
+        // A changed external data epoch remains independent of the object control version.
         ManagedStatisticsScope rebuilt = load(json.replace("load-1", "load-2"), START);
-        assertThat(rebuilt.keyFor(TARGET, scope)).isEqualTo(Denial.STALE);
+        assertThat(rebuilt.keyFor(scope, version(scope))).isEqualTo(Denial.STALE);
         assertThat(key(rebuilt, "R", TARGET, READ)).isNotEqualTo(original);
     }
 
@@ -271,18 +288,83 @@ public class TestManagedStatisticsScope
 
     private ScopeKey key(ManagedStatisticsScope mapping, String user, ManagedStatisticsTarget target, Operation operation)
     {
-        Scope scope = (Scope) mapping.resolve(access, context(user), CATALOG, target, PROXY, operation);
-        return (ScopeKey) mapping.keyFor(target, scope);
+        Scope scope = (Scope) mapping.resolve(access, context(user), CATALOG, binding(target, SOURCE), operation);
+        return (ScopeKey) mapping.keyFor(scope, version(scope));
     }
 
     private Resolution resolve(ManagedStatisticsScope mapping, String user, Operation operation)
     {
-        return mapping.resolve(access, context(user), CATALOG, TARGET, PROXY, operation);
+        return mapping.resolve(access, context(user), CATALOG, binding(TARGET, SOURCE), operation);
     }
 
-    private SecurityContext context(String user)
+    @Test
+    void testSelfAssertion()
+            throws IOException
     {
-        return new SecurityContext(transaction, Identity.ofUser(user), new QueryId("query_id"), START);
+        ManagedStatisticsScope mapping = load(manifest(entry("R")), START);
+        Session unverified = testSessionBuilder().setTransactionId(transaction)
+                .setIdentity(Identity.ofUser("R")).setOriginalIdentity(Identity.ofUser("R")).build();
+        assertThat(mapping.resolve(access, unverified, CATALOG, binding(TARGET, SOURCE), READ)).isEqualTo(Denial.UNVERIFIED_IDENTITY);
+        for (Source changed : List.of(
+                new Source("source-2", SOURCE.instanceId(), SOURCE.account(), SOURCE.roles()),
+                new Source("source-1", new UUID(0, 3), SOURCE.account(), SOURCE.roles()),
+                new Source("source-1", SOURCE.instanceId(), "other@%", SOURCE.roles()),
+                new Source("source-1", SOURCE.instanceId(), SOURCE.account(), "new-role"))) {
+            assertThat(mapping.resolve(access, context("R"), CATALOG, binding(TARGET, changed), READ)).isEqualTo(Denial.SOURCE_MISMATCH);
+        }
+    }
+
+    @Test
+    void testInvalidatedGeneration()
+            throws IOException
+    {
+        String json = manifest(entry("W"), entry("R"), entry("X").replace("tenant-1", "tenant-2"));
+        ManagedStatisticsScope mapping = load(json, START);
+        Scope writer = (Scope) resolve(mapping, "W", MAINTAIN);
+        Scope reader = (Scope) resolve(mapping, "R", READ);
+        Scope otherTenant = (Scope) resolve(mapping, "X", READ);
+        assertThat(writer.object()).isEqualTo(reader.object()).isEqualTo(otherTenant.object());
+        ObjectVersion old = version(writer);
+        ObjectVersion next = new ObjectVersion(writer.object(), OBJECT_ID, 2);
+        assertThat(mapping.keyFor(writer, old)).isEqualTo(mapping.keyFor(reader, old));
+        assertThat(mapping.keyFor(reader, next)).isNotEqualTo(mapping.keyFor(writer, old));
+        assertThat(mapping.keyFor(reader, new ObjectVersion(reader.object(), new UUID(0, 3), 1))).isNotEqualTo(mapping.keyFor(reader, old));
+        assertThat(digest(mapping.keyFor(reader, next))).isEqualTo("416a7626e6e9971f0bb7f71a6f71f3883c2c574edaa2e15daace9085d676fec2");
+        assertThat(digest(mapping.keyFor(otherTenant, old))).isEqualTo("fa1449e78e4982422ce1af9e6b5af216882ce5f9a1f68c4438b5034527d0b4d0");
+        ManagedStatisticsScope changed = load(json.replace("source-1", "source-2"), START);
+        Source replacement = new Source("source-2", SOURCE.instanceId(), SOURCE.account(), SOURCE.roles());
+        Scope rebound = (Scope) changed.resolve(access, context("R"), CATALOG, binding(TARGET, replacement), READ);
+        assertThat(changed.keyFor(rebound, old)).isEqualTo(Denial.OBJECT_MISMATCH);
+        assertThat(digest(changed.keyFor(rebound, version(rebound)))).isEqualTo("53335f72c1455c40883502d02f944c79facd67e12bc008f4e971fd17819c57a4");
+        assertThatThrownBy(() -> new ObjectVersion(reader.object(), OBJECT_ID, 0)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ObjectVersion(reader.object(), new UUID(0, 0), 1)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static String digest(ManagedStatisticsScope.KeyResult result)
+    {
+        return Hashing.sha256().hashBytes(((ScopeKey) result).encoded()).toString();
+    }
+
+    private static ObjectVersion version(Scope scope)
+    {
+        return new ObjectVersion(scope.object(), OBJECT_ID, 1);
+    }
+
+    private static Optional<ManagedStatisticsBinding> binding(ManagedStatisticsTarget target, Source source)
+    {
+        return Optional.of(new ManagedStatisticsBinding(target, source, new ConnectorTableHandle() {}));
+    }
+
+    private Session context(String user)
+    {
+        return testSessionBuilder()
+                .setTransactionId(transaction)
+                .setIdentity(Identity.ofUser(user))
+                .setOriginalIdentity(Identity.ofUser(user))
+                .setDirectAuthentication(verifiedAuthentication(user))
+                .setQueryId(new QueryId("query_id"))
+                .setStart(START)
+                .build();
     }
 
     private ManagedStatisticsScope load(String json, Instant now)
@@ -312,7 +394,7 @@ public class TestManagedStatisticsScope
                {"subject":{"user":"%s","catalogId":"mysql:normal:v1","schema":"tpch","table":"item"},
                 "remoteCatalog":"tpch","remoteSchema":null,"remoteTable":"item",
                 "tenantId":"tenant-1","rowPolicyVersion":"rows-1","columnMaskVersion":"masks-1",
-                "proxyScope":"mysql-reader","accessScopeId":"full","maintenance":%s,
+                "identityMode":"FIXED","source":{"version":"source-1","instanceId":"00000000-0000-0000-0000-000000000001","account":"mysql-reader@%%","roles":"NONE"},"accessScopeId":"full","maintenance":%s,
                 "validFrom":"2026-12-13T00:00:00Z","validUntil":"2026-12-13T01:00:00Z","dataEpoch":"load-1"}
                """.formatted(user, user.equals("W"));
     }

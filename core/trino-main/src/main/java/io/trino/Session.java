@@ -28,6 +28,7 @@ import io.trino.connector.CatalogHandle;
 import io.trino.metadata.SessionPropertyManager;
 import io.trino.security.AccessControl;
 import io.trino.security.SecurityContext;
+import io.trino.server.security.VerifiedAuthentication;
 import io.trino.spi.QueryId;
 import io.trino.spi.TrinoException;
 import io.trino.spi.connector.CatalogSchemaName;
@@ -72,6 +73,7 @@ public final class Session
     private final boolean clientTransactionSupport;
     private final Identity identity;
     private final Identity originalIdentity;
+    private final Optional<VerifiedAuthentication> directAuthentication;
     private final Optional<String> source;
     private final Optional<String> catalog;
     private final Optional<String> schema;
@@ -106,6 +108,7 @@ public final class Session
             boolean clientTransactionSupport,
             Identity identity,
             Identity originalIdentity,
+            Optional<VerifiedAuthentication> directAuthentication,
             Optional<String> source,
             Optional<String> catalog,
             Optional<String> schema,
@@ -136,6 +139,8 @@ public final class Session
         this.clientTransactionSupport = clientTransactionSupport;
         this.identity = requireNonNull(identity, "identity is null");
         this.originalIdentity = requireNonNull(originalIdentity, "originalIdentity is null");
+        this.directAuthentication = requireNonNull(directAuthentication, "directAuthentication is null")
+                .filter(proof -> proof.matches(identity) && proof.matches(originalIdentity));
         this.source = requireNonNull(source, "source is null");
         this.catalog = requireNonNull(catalog, "catalog is null");
         this.schema = requireNonNull(schema, "schema is null");
@@ -187,6 +192,11 @@ public final class Session
     public Identity getIdentity()
     {
         return identity;
+    }
+
+    public boolean isDirectlyAuthenticated()
+    {
+        return directAuthentication.isPresent();
     }
 
     public Identity getOriginalIdentity()
@@ -386,6 +396,7 @@ public final class Session
                         .withConnectorRoles(connectorRoles.buildOrThrow())
                         .build(),
                 originalIdentity,
+                directAuthentication,
                 source,
                 catalog,
                 schema,
@@ -461,6 +472,7 @@ public final class Session
                 clientTransactionSupport,
                 identity,
                 originalIdentity,
+                directAuthentication,
                 source,
                 catalog,
                 schema,
@@ -496,6 +508,7 @@ public final class Session
                 clientTransactionSupport,
                 identity,
                 originalIdentity,
+                directAuthentication,
                 source,
                 catalog,
                 schema,
@@ -530,6 +543,7 @@ public final class Session
                 clientTransactionSupport,
                 identity,
                 originalIdentity,
+                directAuthentication,
                 source,
                 catalog,
                 schema,
@@ -729,6 +743,7 @@ public final class Session
         private boolean clientTransactionSupport;
         private Identity identity;
         private Identity originalIdentity;
+        private Optional<VerifiedAuthentication> directAuthentication = Optional.empty();
         private String source;
         private String catalog;
         private String schema;
@@ -767,6 +782,7 @@ public final class Session
             this.clientTransactionSupport = session.clientTransactionSupport;
             this.identity = session.identity;
             this.originalIdentity = session.originalIdentity;
+            this.directAuthentication = session.directAuthentication;
             this.source = session.source.orElse(null);
             this.catalog = session.catalog.orElse(null);
             this.path = session.path;
@@ -922,6 +938,7 @@ public final class Session
         public SessionBuilder setIdentity(Identity identity)
         {
             this.identity = identity;
+            directAuthentication = Optional.empty();
             return this;
         }
 
@@ -929,6 +946,14 @@ public final class Session
         public SessionBuilder setOriginalIdentity(Identity originalIdentity)
         {
             this.originalIdentity = originalIdentity;
+            directAuthentication = Optional.empty();
+            return this;
+        }
+
+        @CanIgnoreReturnValue
+        public SessionBuilder setDirectAuthentication(Optional<VerifiedAuthentication> directAuthentication)
+        {
+            this.directAuthentication = requireNonNull(directAuthentication, "directAuthentication is null");
             return this;
         }
 
@@ -1038,6 +1063,7 @@ public final class Session
                     clientTransactionSupport,
                     identity,
                     originalIdentity,
+                    directAuthentication,
                     Optional.ofNullable(source),
                     Optional.ofNullable(catalog),
                     Optional.ofNullable(schema),

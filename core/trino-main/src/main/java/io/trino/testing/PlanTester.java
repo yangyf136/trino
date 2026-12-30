@@ -558,6 +558,7 @@ public class PlanTester
                 defaultSession.isClientTransactionSupport(),
                 defaultSession.getIdentity(),
                 defaultSession.getOriginalIdentity(),
+                Optional.empty(),
                 defaultSession.getSource(),
                 defaultSession.getCatalog(),
                 defaultSession.getSchema(),

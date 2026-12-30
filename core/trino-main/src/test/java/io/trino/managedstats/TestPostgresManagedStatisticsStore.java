@@ -16,7 +16,9 @@ package io.trino.managedstats;
 import com.google.common.io.Resources;
 import io.airlift.log.Logger;
 import io.airlift.units.Duration;
+import io.trino.Session;
 import io.trino.connector.CatalogHandle;
+import io.trino.managedstats.ManagedStatisticsScope.ObjectVersion;
 import io.trino.managedstats.ManagedStatisticsScope.Scope;
 import io.trino.managedstats.ManagedStatisticsScope.ScopeKey;
 import io.trino.managedstats.PostgresManagedStatisticsStore.Batch;
@@ -24,8 +26,10 @@ import io.trino.managedstats.PostgresManagedStatisticsStore.Measurement;
 import io.trino.managedstats.PostgresManagedStatisticsStore.PublishResult;
 import io.trino.managedstats.PostgresManagedStatisticsStore.Snapshot;
 import io.trino.security.AllowAllAccessControl;
-import io.trino.security.SecurityContext;
 import io.trino.spi.QueryId;
+import io.trino.spi.connector.ConnectorTableHandle;
+import io.trino.spi.connector.ManagedStatisticsBinding;
+import io.trino.spi.connector.ManagedStatisticsBinding.Source;
 import io.trino.spi.connector.ManagedStatisticsTarget;
 import io.trino.spi.connector.ManagedStatisticsTarget.ColumnBinding;
 import io.trino.spi.connector.SchemaTableName;
@@ -67,7 +71,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static io.trino.managedstats.ManagedStatisticsScope.Operation.MAINTAIN;
 import static io.trino.managedstats.ManagedStatisticsScope.Operation.READ;
+import static io.trino.server.security.TestingVerifiedAuthentication.verifiedAuthentication;
 import static io.trino.spi.type.BigintType.BIGINT;
+import static io.trino.testing.TestingSession.testSessionBuilder;
 import static io.trino.testing.assertions.Assert.assertEventually;
 import static java.lang.System.nanoTime;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -682,7 +688,7 @@ public class TestPostgresManagedStatisticsStore
                   "subject":{"user":"%s","catalogId":"mysql:normal:v1","schema":"tpch","table":"item"},
                   "remoteCatalog":"tpch","remoteSchema":null,"remoteTable":"item",
                   "tenantId":"%s","rowPolicyVersion":"rows-1","columnMaskVersion":"masks-1",
-                  "proxyScope":"mysql-reader","accessScopeId":"full","maintenance":%s,
+                  "identityMode":"FIXED","source":{"version":"source-1","instanceId":"00000000-0000-0000-0000-000000000001","account":"mysql-reader@%%","roles":"NONE"},"accessScopeId":"full","maintenance":%s,
                   "validFrom":"2026-12-13T00:00:00Z","validUntil":"2026-12-13T01:00:00Z","dataEpoch":"load-1"}]}
                 """.formatted(version, user, tenant, user.equals("W")));
         ManagedStatisticsScope mapping = ManagedStatisticsScope.load(
@@ -693,14 +699,21 @@ public class TestPostgresManagedStatisticsStore
                 Optional.empty(),
                 "item",
                 List.of(new ColumnBinding("i_item_sk", BIGINT, Optional.empty())));
-        SecurityContext context = new SecurityContext(TransactionId.create(), Identity.ofUser(user), new QueryId("test_store"), COLLECTED);
+        Session session = testSessionBuilder()
+                .setTransactionId(TransactionId.create())
+                .setIdentity(Identity.ofUser(user))
+                .setOriginalIdentity(Identity.ofUser(user))
+                .setDirectAuthentication(verifiedAuthentication(user))
+                .setQueryId(new QueryId("test_store"))
+                .setStart(COLLECTED)
+                .build();
+        Source source = new Source("source-1", new UUID(0, 1), "mysql-reader@%", "NONE");
         Scope scope = (Scope) mapping.resolve(
                 new AllowAllAccessControl(),
-                context,
+                session,
                 CatalogHandle.fromId("mysql:normal:v1"),
-                target,
-                Optional.of("mysql-reader"),
+                Optional.of(new ManagedStatisticsBinding(target, source, new ConnectorTableHandle() {})),
                 user.equals("W") ? MAINTAIN : READ);
-        return (ScopeKey) mapping.keyFor(target, scope);
+        return (ScopeKey) mapping.keyFor(scope, new ObjectVersion(scope.object(), new UUID(0, 2), 1));
     }
 }

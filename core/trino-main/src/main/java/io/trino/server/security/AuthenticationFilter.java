@@ -103,6 +103,7 @@ public class AuthenticationFilter
 
             // authentication succeeded
             setAuthenticatedIdentity(request, authenticatedIdentity);
+            VerifiedAuthentication.recordAuthentication(request, authenticator, authenticatedIdentity);
             return;
         }
 

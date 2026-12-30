@@ -104,8 +104,9 @@ public class TestTestingTrinoClient
                 .build();
 
         try (TestingTrinoClient client = new TestingTrinoClient(server, session, httpClient)) {
-            MaterializedResult result = client.execute("SELECT 123").getResult();
-            assertThat(result.getOnlyValue()).isEqualTo(123);
+            ResultWithQueryId<MaterializedResult> result = client.execute("SELECT 123");
+            assertThat(result.getResult().getOnlyValue()).isEqualTo(123);
+            assertThat(server.getQueryManager().getQuerySession(result.getQueryId()).isDirectlyAuthenticated()).isTrue();
         }
     }
 

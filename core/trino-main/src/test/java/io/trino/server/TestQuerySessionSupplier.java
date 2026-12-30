@@ -31,6 +31,7 @@ import io.trino.server.protocol.spooling.QueryDataEncoder;
 import io.trino.spi.QueryId;
 import io.trino.spi.TrinoException;
 import io.trino.spi.connector.CatalogSchemaName;
+import io.trino.spi.security.Identity;
 import io.trino.sql.SqlEnvironmentConfig;
 import io.trino.sql.SqlPath;
 import io.trino.transaction.TransactionManager;
@@ -47,6 +48,7 @@ import static io.trino.client.ProtocolHeaders.TRINO_HEADERS;
 import static io.trino.metadata.GlobalFunctionCatalog.BUILTIN_SCHEMA;
 import static io.trino.metadata.LanguageFunctionManager.QUERY_LOCAL_SCHEMA;
 import static io.trino.metadata.TestingMetadataManager.createTestingMetadataManager;
+import static io.trino.server.security.TestingVerifiedAuthentication.verifiedAuthentication;
 import static io.trino.spi.type.TimeZoneKey.getTimeZoneKey;
 import static io.trino.transaction.InMemoryTransactionManager.createTestTransactionManager;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -75,6 +77,30 @@ public class TestQuerySessionSupplier
             new AllowAllAccessControl(),
             new ProtocolConfig(),
             QueryDataEncoder.EncoderSelector.noEncoder());
+
+    @Test
+    void testDirectAuthentication()
+    {
+        Session direct = authenticatedSession("R", "R", "R");
+        assertThat(direct.isDirectlyAuthenticated()).isTrue();
+        assertThat(Session.builder(direct).build().isDirectlyAuthenticated()).isTrue();
+        assertThat(Session.builder(direct).setIdentity(Identity.ofUser("W")).build().isDirectlyAuthenticated()).isFalse();
+        assertThat(SessionContext.fromSession(direct).getDirectAuthentication()).isEmpty();
+        assertThat(authenticatedSession("W", "R", "R").isDirectlyAuthenticated()).isFalse();
+        assertThat(authenticatedSession("R", "R", "W").isDirectlyAuthenticated()).isFalse();
+        assertThat(authenticatedSession("R", "W", "R").isDirectlyAuthenticated()).isFalse();
+        SessionContext insecure = SESSION_CONTEXT_FACTORY.createSessionContext(TEST_HEADERS, Optional.empty(), Optional.of(Identity.ofUser("testUser")));
+        assertThat(insecure.getDirectAuthentication()).isEmpty();
+    }
+
+    private static Session authenticatedSession(String authenticated, String original, String current)
+    {
+        MultivaluedMap<String, String> headers = new GuavaMultivaluedMap<>(ImmutableListMultimap.of(
+                TRINO_HEADERS.requestUser(), current,
+                TRINO_HEADERS.requestOriginalUser(), original));
+        SessionContext context = SESSION_CONTEXT_FACTORY.createSessionContext(headers, Optional.empty(), Optional.of(Identity.ofUser(authenticated)), verifiedAuthentication(authenticated));
+        return createSessionSupplier(new SqlEnvironmentConfig()).createSession(new QueryId("auth"), Span.getInvalid(), context);
+    }
 
     @Test
     public void testCreateSession()

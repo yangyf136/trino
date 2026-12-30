@@ -41,6 +41,17 @@ public class ExtraCredentialProvider
         this.passwordCredentialName = requireNonNull(passwordCredentialName, "passwordCredentialName is null");
     }
 
+    // Inspect the configured capability, not the credentials supplied by one particular user.
+    public final Optional<StaticCredentialProvider> fixedCredentials()
+    {
+        // Subclasses can override credential resolution based on the session identity.
+        if (getClass() != ExtraCredentialProvider.class || delegate.getClass() != StaticCredentialProvider.class ||
+                userCredentialName.isPresent() || passwordCredentialName.isPresent()) {
+            return Optional.empty();
+        }
+        return Optional.of((StaticCredentialProvider) delegate);
+    }
+
     @Override
     public Optional<String> getConnectionUser(Optional<ConnectorIdentity> jdbcIdentity)
     {
