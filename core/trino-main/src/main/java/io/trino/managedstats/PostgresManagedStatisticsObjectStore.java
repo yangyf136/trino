@@ -175,7 +175,9 @@ final class PostgresManagedStatisticsObjectStore
         if (row.getLong("object_epoch") > key.version().objectEpoch() || !"ACTIVE".equals(row.getString("state"))) {
             return Validity.INVALIDATED;
         }
-        if (!version(row).equals(key.version()) || !row.getBoolean("registered") || !key.dataEpoch().equals(row.getString("data_epoch"))) {
+        if (decodeVersion(row).filter(key.version()::equals).isEmpty() ||
+                !row.getBoolean("registered") ||
+                !key.dataEpoch().equals(row.getString("data_epoch"))) {
             return Validity.UNKNOWN;
         }
         return Validity.ACTIVE;
@@ -244,7 +246,7 @@ final class PostgresManagedStatisticsObjectStore
                     if (!result.getString("state").equals("ACTIVE")) {
                         throw new SQLException("Statistics change already pending");
                     }
-                    versions.add(version(result));
+                    versions.add(requireVersion(result));
                 }
             }
         }
@@ -274,17 +276,32 @@ final class PostgresManagedStatisticsObjectStore
         return new Change(operationId, advanced.build());
     }
 
-    static ObjectVersion version(ResultSet row)
+    private static ObjectVersion requireVersion(ResultSet row)
             throws SQLException
     {
-        SourceObject object = new SourceObject(
-                row.getString("cluster_id"),
-                row.getString("source_version"),
-                row.getObject("instance_id", UUID.class),
-                Optional.ofNullable(row.getString("remote_catalog")),
-                Optional.ofNullable(row.getString("remote_schema")),
-                row.getString("remote_table"));
-        return new ObjectVersion(object, row.getObject("object_id", UUID.class), row.getLong("object_epoch"));
+        // A control transaction must never continue with a partial set of affected objects.
+        return decodeVersion(row).orElseThrow(() -> new SQLException("Invalid statistics object registration"));
+    }
+
+    private static Optional<ObjectVersion> decodeVersion(ResultSet row)
+            throws SQLException
+    {
+        String cluster = row.getString("cluster_id");
+        String source = row.getString("source_version");
+        UUID instance = row.getObject("instance_id", UUID.class);
+        Optional<String> catalog = Optional.ofNullable(row.getString("remote_catalog"));
+        Optional<String> schema = Optional.ofNullable(row.getString("remote_schema"));
+        String table = row.getString("remote_table");
+        UUID id = row.getObject("object_id", UUID.class);
+        long epoch = row.getLong("object_epoch");
+        try {
+            // Nonempty database fields can still be blank. Isolate these rows without hiding JDBC failures.
+            SourceObject object = new SourceObject(cluster, source, instance, catalog, schema, table);
+            return Optional.of(new ObjectVersion(object, id, epoch));
+        }
+        catch (IllegalArgumentException invalid) {
+            return Optional.empty();
+        }
     }
 
     @Override
@@ -305,7 +322,7 @@ final class PostgresManagedStatisticsObjectStore
             try (ResultSet result = select.executeQuery()) {
                 while (result.next()) {
                     UUID id = result.getObject("operation_id", UUID.class);
-                    changes.computeIfAbsent(id, _ -> new ArrayList<>()).add(version(result));
+                    changes.computeIfAbsent(id, _ -> new ArrayList<>()).add(requireVersion(result));
                     quarantined.put(id, result.getString("state").equals("QUARANTINED"));
                 }
             }
@@ -352,7 +369,7 @@ final class PostgresManagedStatisticsObjectStore
                 ImmutableList.Builder<ObjectVersion> locked = ImmutableList.builder();
                 try (ResultSet result = select.executeQuery()) {
                     while (result.next()) {
-                        locked.add(version(result));
+                        locked.add(requireVersion(result));
                     }
                 }
                 if (!locked.build().equals(change.objects()) || verified.isPresent() && verified.get().size() != change.objects().size()) {

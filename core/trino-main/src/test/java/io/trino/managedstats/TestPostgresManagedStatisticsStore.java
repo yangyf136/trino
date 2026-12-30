@@ -48,6 +48,9 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.io.IOException;
@@ -1048,6 +1051,184 @@ public class TestPostgresManagedStatisticsStore
         }
         assertThat(store.readPublished(List.of(writer)).get(writer).measurement()).isEqualTo(first);
         assertThat(store.publish(second)).isEqualTo(PublishResult.PUBLISHED);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "source-2, cluster-1, item, load-1",
+            "' ', cluster-1, item, load-1",
+            "source-1, '\t', item, load-1",
+            "source-1, cluster-1, ' ', load-1",
+            "source-1, cluster-1, item, ' '",
+    })
+    void testUnverifiableControl(String source, String cluster, String table, String load, @TempDir Path directory)
+            throws Exception
+    {
+        Authorized other = authorized(directory, "W", "tenant-1", "version-1", "mysql", "tpch", "other", "load-1", 1);
+        ScopeKey good = other.key(store.objects().register(List.of(other.scope())));
+        assertThat(good.version().objectId()).isNotEqualTo(writer.version().objectId());
+        Measurement zero = new Measurement(store.reserveBatch(good), COLLECTED, 0);
+        Measurement first = measurement(18_000);
+        Measurement later = measurement(42);
+        assertThat(store.publish(zero)).isEqualTo(PublishResult.PUBLISHED);
+        assertThat(store.publish(first)).isEqualTo(PublishResult.PUBLISHED);
+        List<ScopeKey> keys = List.of(writer, good);
+        Map<ScopeKey, Snapshot> before = store.readPublished(keys);
+        assertThat(before).containsOnlyKeys(writer, good);
+        assertThat(before.get(writer).measurement()).isEqualTo(first);
+        assertThat(before.get(good).measurement()).isEqualTo(zero);
+        assertThat(store.confirmBatch(first)).isEqualTo(PublishResult.PUBLISHED);
+        long last = lastGeneration();
+
+        // Break one registration after issuing both keys and both generations for the affected object.
+        damageControl(source, cluster, table, load);
+        assertThat(store.readPublished(keys)).containsOnlyKeys(good).containsEntry(good, before.get(good));
+        assertThat(store.confirmBatch(zero)).isEqualTo(PublishResult.PUBLISHED);
+        assertThat(store.confirmBatch(first)).isEqualTo(PublishResult.UNKNOWN);
+        assertThat(store.publish(later)).isEqualTo(PublishResult.UNKNOWN);
+        assertThatThrownBy(() -> store.reserveBatch(writer)).isInstanceOf(SQLException.class).hasMessageContaining("UNKNOWN");
+        assertThat(lastGeneration()).isEqualTo(last);
+        assertThat(current()).contains(first);
+        assertReleased();
+        log.info("R02 preserved zero for %s and original %s, generation still %s", good.version().objectId(), first.batch().id(), last);
+    }
+
+    private void damageControl(String source, String cluster, String table, String load)
+            throws SQLException
+    {
+        try (Connection connection = open(); PreparedStatement update = connection.prepareStatement(
+                """
+                UPDATE managed_stats.object_state SET source_version = ?, cluster_id = ?, remote_table = ?, data_epoch = ?
+                WHERE object_id = ?
+                """)) {
+            update.setString(1, source);
+            update.setString(2, cluster);
+            update.setString(3, table);
+            update.setString(4, load);
+            update.setObject(5, writer.version().objectId());
+            assertThat(update.executeUpdate()).isOne();
+        }
+    }
+
+    @Test
+    void testReserveWithMalformedControl()
+            throws SQLException
+    {
+        Measurement first = measurement(1);
+        long last = lastGeneration();
+        damageControl(" ", "cluster-1", "item", "load-1");
+        assertThatThrownBy(() -> store.reserveBatch(writer)).isInstanceOf(SQLException.class).hasMessageContaining("UNKNOWN");
+        assertThat(lastGeneration()).isEqualTo(last).isEqualTo(first.batch().generation());
+        assertReleased();
+    }
+
+    @Test
+    void testInsertWithMalformedControl()
+            throws SQLException
+    {
+        Measurement value = measurement(10);
+        damageControl(" ", "cluster-1", "item", "load-1");
+        assertThat(store.publish(value)).isEqualTo(PublishResult.UNKNOWN);
+        assertThat(current()).isEmpty();
+        assertThat(lastGeneration()).isEqualTo(value.batch().generation());
+        assertReleased();
+    }
+
+    @Test
+    void testLostReceiptWithMalformedControl()
+            throws SQLException
+    {
+        Measurement value = measurement(10);
+        PublishResult result = publishWithoutReceipt(value, connection -> {
+            connection.commit();
+            damageControl(" ", "cluster-1", "item", "load-1");
+        });
+        assertThat(result).isEqualTo(PublishResult.UNKNOWN);
+        assertThat(store.confirmBatch(value)).isEqualTo(PublishResult.UNKNOWN);
+        assertThat(current()).contains(value);
+        assertThat(lastGeneration()).isEqualTo(value.batch().generation());
+        assertReleased();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void testLostFinalRegistrationReceipt(boolean committed)
+            throws SQLException
+    {
+        Measurement first = measurement(20);
+        assertThat(store.publish(first)).isEqualTo(PublishResult.PUBLISHED);
+        Change change = beginChange();
+        Map<UUID, List<Scope>> verified = Map.of(writer.version().objectId(), List.of(original.scope()));
+        ManagedStatisticsObjectManager unreliable = new PostgresManagedStatisticsStore(_ -> interceptCommit(open(), connection -> {
+            if (committed) {
+                connection.commit();
+            }
+            else {
+                connection.rollback();
+            }
+            throw new SQLException("Lost final registration acknowledgement");
+        })).objects();
+        assertThatThrownBy(() -> unreliable.completeChange(change, verified))
+                .isInstanceOf(SQLException.class).hasMessage("Lost final registration acknowledgement");
+
+        // The same client error has two durable outcomes. Observe it before any recovery.
+        try (Connection observer = open(); PreparedStatement select = observer.prepareStatement(
+                "SELECT state, object_epoch, operation_id FROM managed_stats.object_state WHERE object_id = ?")) {
+            select.setObject(1, writer.version().objectId());
+            try (ResultSet row = select.executeQuery()) {
+                assertThat(row.next()).isTrue();
+                assertThat(row.getString("state")).isEqualTo(committed ? "ACTIVE" : "INVALIDATING");
+                assertThat(row.getLong("object_epoch")).isEqualTo(writer.version().objectEpoch() + 1);
+                assertThat(row.getObject("operation_id", UUID.class)).isEqualTo(committed ? null : change.operationId());
+                log.info("R02 final registration committed=%s state=%s epoch=%s operation=%s", committed, row.getString("state"), row.getLong("object_epoch"), row.getObject("operation_id"));
+            }
+        }
+        assertThat(store.confirmBatch(first)).isEqualTo(PublishResult.INVALIDATED);
+        assertThat(store.readPublished(List.of(writer))).isEmpty();
+        ManagedStatisticsObjectManager recovery = store.objects();
+        if (committed) {
+            assertThat(recovery.pendingChanges("cluster-1")).isEmpty();
+            assertThatThrownBy(() -> recovery.quarantine(change)).isInstanceOf(SQLException.class).hasMessageContaining("Stale");
+        }
+        else {
+            assertThat(recovery.pendingChanges("cluster-1")).containsExactly(new Pending(change, false));
+            assertThat(recovery.resolve(original.scope())).isEmpty();
+            recovery.quarantine(change);
+            assertThat(recovery.pendingChanges("cluster-1")).containsExactly(new Pending(change, true));
+            assertThatThrownBy(() -> complete(change)).isInstanceOf(SQLException.class).hasMessageContaining("Stale");
+            recovery.reconcile(change, verified);
+        }
+        assertThat(recovery.resolve(original.scope())).contains(change.objects().getFirst());
+        assertThat(recovery.pendingChanges("cluster-1")).isEmpty();
+        assertThatThrownBy(() -> complete(change)).isInstanceOf(SQLException.class).hasMessageContaining("Stale");
+        assertThat(recovery.resolve(original.scope())).contains(change.objects().getFirst());
+        assertThat(current()).contains(first);
+        assertReleased();
+    }
+
+    @Test
+    void testMalformedControlBlocksChange()
+            throws SQLException
+    {
+        damageControl(" ", "cluster-1", "item", "load-1");
+        assertThat(store.objects().beginChange("cluster-1", ITEM)).isInstanceOfSatisfying(Blocked.class, blocked ->
+                assertThat(blocked.cause().getMessage()).contains("Invalid statistics object"));
+        assertThat(store.objects().pendingChanges("cluster-1")).isEmpty();
+        assertReleased();
+    }
+
+    @Test
+    void testMalformedPendingControl()
+            throws SQLException
+    {
+        Change change = beginChange();
+        damageControl(" ", "cluster-1", "item", "load-1");
+        assertThatThrownBy(() -> store.objects().pendingChanges("cluster-1")).isInstanceOf(SQLException.class).hasMessageContaining("Invalid statistics object");
+        assertThatThrownBy(() -> complete(change)).isInstanceOf(SQLException.class).hasMessageContaining("Invalid statistics object");
+        // Restore only the fixture field and check the original operation was neither completed nor replaced.
+        damageControl("source-1", "cluster-1", "item", "load-1");
+        assertThat(store.objects().pendingChanges("cluster-1")).containsExactly(new Pending(change, false));
+        assertReleased();
     }
 
     private Measurement measurement(long rows)
