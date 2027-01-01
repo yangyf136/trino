@@ -40,7 +40,7 @@ Hudi 在此版本沿用 SPI 的空表统计实现，DuckDB 沿用基础 JDBC 的
 
 ## Managed Statistics 首期需求（已确认）
 
-在 Trino fork 内实现按表、按列显式采集、持久化、刷新和读取托管统计。按目标 connector 对齐 Starburst Enterprise（SEP）有公开证据的 SQL、能力和行为边界。优先复用 Trino SPI、扫描、聚合和执行机制。记录产品版本、适用范围及差异理由，不推断未公开实现。MySQL 与 PostgreSQL 有 [SEP 功能矩阵](https://docs.starburst.io/latest/connector/starburst-connectors.html)依据，Hive、Iceberg 属于本项目扩展。阶段 1 的 [D13–D26](../phase1/decisions.md#sep-decisions) 已确认，具体证据与未决产品行为见[证据目录](../phase1/decisions.md#sep-evidence)。
+在 Trino fork 内实现按表、按列显式采集、持久化、刷新和读取托管统计。按目标 connector 对齐 Starburst Enterprise（SEP）有公开证据的 SQL、能力和行为边界。优先复用 Trino SPI、扫描、聚合和执行机制。记录产品版本、适用范围及差异理由，不推断未公开实现。MySQL 与 PostgreSQL 有 [SEP 功能矩阵](https://docs.starburst.io/latest/connector/starburst-connectors.html)依据，Hive、Iceberg 属于本项目扩展。阶段 1 的 [D13–D26](../aqp-desgin/decisions.md#sep-decisions) 已确认，具体证据与未决产品行为见[证据目录](../aqp-desgin/research.md#sep-evidence)。
 
 ### MySQL 对外契约与实验边界
 
@@ -71,6 +71,24 @@ ALTER TABLE mysql.phase0.item EXECUTE collect_statistics(columns => ARRAY['i_man
 - **发布与确认**　只接受独立自动提交。采集完成先暂存，Trino 提交成功后再发布。只有确认本批次成功或同载荷幂等且语句未失败、未取消，才可报成功。未确认禁止盲重试。刷新失败仅允许继续使用仍适用的完整旧版。取消和断线不能证明数据库回滚。
 - **对象变化**　对受管对象的集群内 DDL，在源端变更前持久化失效，失败则拒绝该 DDL。旧任务迟到、同名重建、重启或改换实例均不得恢复旧统计。结果不明保持隔离。外部变更、数据重载和绕过标准 DDL 的透传操作继续受管理员冻结和换代控制。关闭期间不访问统计库，重新启用须复核来源及代次。统计库故障时业务查询仍按[读取保护](#planning-reads)回退。
 - **时效与使用边界。** 区分实际采集范围、采集时间、持久化结果、coordinator 缓存有效期和 HBO 历史 TTL；缓存重读不会重新采集源数据。过滤、`LIMIT` 或 Join 下推后，仅可采用对当前关系仍成立的统计，保留原生下推预估路径。表行数可为 HBO 的输入规模比较提供证据；文本列大小不能直接充当整表输入字节或实测网络流量。执行中仍依据本次阶段反馈判断 AQP 动作。[JDBC 表句柄](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcTableHandle.java) · [Trino 扫描估计](../../core/trino-main/src/main/java/io/trino/cost/TableScanStatsRule.java)
+
+<a id="ddl-protection"></a>
+
+### 受管对象保护与业务 DDL 反馈（已确认）
+
+以 Trino `485-SNAPSHOT`、`6236ac968ca4` 为联合评审基线。[D27–D43](../aqp-desgin/decisions.md#joint-decisions) 是本项目的交付约束。业务实验仍以 MySQL 单表为主，另用多入口、多表和两实例验证隔离。
+
+| 使用场景 | 必须满足的行为 |
+| --- | --- |
+| 部署与启用 | 单集群、单活动 Coordinator。管理员维护带版本的物理来源、可写入口、路由和别名。启用前排除关闭入口、透传、替换和外部写入旁路。无法证明完整时停用相关托管能力，变更入口前冻结并重新核实。 |
+| 首次采集与刷新 | 授权用户首次真实执行可在线登记对象，无须全量登记普通表。登记不授予权限。已有对象也要复核当前结构、权限、来源和版本。分析及仅生成计划不得产生登记、发号、扫描和发布。 |
+| DBA 变更 | 沿用原生身份和权限，保护范围覆盖全部受影响对象，与 DBA 的统计资格独立。已知不支持、拒权及确定无操作不写控制库。双开且证明无关的普通 DDL 即使热运行断库也保持原生路径，零统计库连接申请及 SQL。 |
+| 受管变更 | 未取得本次完整持久失效回执、真实执行连接或最终目标不符时零发送。改名覆盖空目标和别名，父级操作保护子范围。变更后不得复活旧值。已发送且结果未知时不得改报成功或自动重发。 |
+| 业务成功、统计收尾异常 | 仅当业务与同步后置均成功且保护与独立告警有效，保留原生结果并尝试提示“统计待核实，请勿重试”。取消、清理和提交失败优先。客户端不读警告仍须能发现、隔离和处置。采集发布未确认不得降级成功。 |
+| 异常与恢复 | 目录摘除和持久状态分别核实。重启先封闭相关准入、排除旧写者并证明排空。无法补证时保持冻结，允许人工整范围换代及重新登记。不得用等待时长或清空待办推定安全，不承诺完整还原历史。 |
+| 正常查询与投产 | 不可信的统计回退原生。新查询和重新绑定不复用旧代。只开放已验证客户端和部署范围，生产前须演练失联、告警缺样、受控恢复和容量上限。 |
+
+按[联合验收矩阵](../aqp-desgin/acceptance.md#joint-gates)逐项验证，未授权的部署和多活场景不在首版生产承诺内。
 
 ### 原生与托管统计的优先级
 
