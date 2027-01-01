@@ -12,7 +12,7 @@
 | 管理员维护的测试权限映射 | 在 TPC-DS 隔离环境，将受控测试身份映射到集群、租户、有效数据权限范围及映射版本。发布、读取、缓存和历史匹配均使用此范围。真实生产策略的接入和核验属于试点前置工作。 |
 | AQP 保守模式 | 保留原生重规划时机、规则开关、语义条件及性能门槛。原生规则给出合格候选后，项目评分可以接受或否决。未达原生门槛时不能主动触发。运行时动作限于交换分区 Join 两侧和调整分区数。 |
 
-**交付范围。** 首期业务路径为 `retry_policy=TASK` 的 `SELECT`。HBO/AQP 覆盖 Hive、Iceberg、MySQL、MariaDB、PostgreSQL 及其跨 catalog 查询。托管采集覆盖 Hive、Iceberg、MySQL、PostgreSQL。MariaDB 使用原生表统计。维护入口按 connector 确定，MySQL 以 [D13–D26](../phase1/decisions.md#sep-decisions) 为准。首期在隔离 TPC-DS 中验证，二期再扩展 `QUERY`、`NONE` 和写入语句。Presto 提供 HBO 行为参考，历史由 Trino 独立产生和使用。
+**交付范围。** 首期业务路径为 `retry_policy=TASK` 的 `SELECT`。HBO/AQP 覆盖 Hive、Iceberg、MySQL、MariaDB、PostgreSQL 及其跨 catalog 查询。托管采集覆盖 Hive、Iceberg、MySQL、PostgreSQL。MariaDB 使用原生表统计。维护入口按 connector 确定，MySQL 以 [D13–D26](../aqp-desgin/decisions.md#sep-decisions) 为准。首期在隔离 TPC-DS 中验证，二期再扩展 `QUERY`、`NONE` 和写入语句。Presto 提供 HBO 行为参考，历史由 Trino 独立产生和使用。
 
 ## 2. 组件与查询生命周期
 
@@ -45,7 +45,7 @@
 
 ## 4. Managed Statistics 的采集与选源
 
-以 [SEP 的公开能力和证据范围](../phase1/decisions.md#sep-evidence)校准各 connector 行为。下图为本项目在 [Trino 485-SNAPSHOT](../../pom.xml#L13) 上的设计。阶段 1 限 MySQL 普通表，其他数据源按阶段 2 逐项核实入口、授权和统计范围。
+以 [SEP 的公开能力和证据范围](../aqp-desgin/research.md#sep-evidence)校准各 connector 行为。下图为本项目在 [Trino 485-SNAPSHOT](../../pom.xml#L13) 上的设计。阶段 1 限 MySQL 普通表，其他数据源按阶段 2 逐项核实入口、授权和统计范围。
 
 ```mermaid
 flowchart TB
@@ -81,9 +81,40 @@ flowchart TB
 | Iceberg | 保留原生扩展统计，关联实际表身份、快照、列和谓词范围。当前查询和时间旅行查询分别匹配其读取的快照。[Iceberg 采集](../../plugin/trino-iceberg/src/main/java/io/trino/plugin/iceberg/IcebergMetadata.java#L3399) · [快照统计读取](../../plugin/trino-iceberg/src/main/java/io/trino/plugin/iceberg/TableStatisticsReader.java) |
 | MySQL、PostgreSQL | JDBC 先在 MySQL 验证，再用 PostgreSQL 验证复用。区分基础表、分区父表与实际读取范围。过滤、`LIMIT`、Join 下推后保留原生预计算统计的读取顺序，仅在能证明统计适用于下推关系时使用托管值。[JDBC 关系语义](../../plugin/trino-base-jdbc/src/main/java/io/trino/plugin/jdbc/JdbcTableHandle.java#L244) · [扫描估计入口](../../core/trino-main/src/main/java/io/trino/cost/TableScanStatsRule.java#L55) |
 
-**发布与故障**　普通计划分析不发号。真实执行仅允许独立自动提交，一次绑定管理员 `dataEpoch`、数据库 `objectEpoch` 和采集序列 `generation`。清理和原事务成功后，才可在有界执行器上发布。只以 `PUBLISHED` 或 `DUPLICATE` 放行未取消、未失败的语句。发布前取消不写库。发布中取消保留终态，按原测量复核。`UNKNOWN` 不盲重试，`SUPERSEDED` 不倒写，`INVALIDATED` 不换绑。D24 允许在进程内按条数和内存双重限额保留未确认测量最多 15 分钟，不延长在线预算，重启不自动重放。详见[发布契约](../phase1/design-v1.md#publication)。
+**发布与故障**　普通计划分析不发号。真实执行仅允许独立自动提交，一次绑定管理员 `dataEpoch`、数据库 `objectEpoch` 和采集序列 `generation`。清理和原事务成功后，才可在有界执行器上发布。只以 `PUBLISHED` 或 `DUPLICATE` 放行未取消、未失败的语句。发布前取消不写库。发布中取消保留终态，按原测量复核。`UNKNOWN` 不盲重试，`SUPERSEDED` 不倒写，`INVALIDATED` 不换绑。D24 允许在进程内按条数和内存双重限额保留未确认测量最多 15 分钟，不延长在线预算，重启不自动重放。详见[发布契约](../aqp-desgin/design-v1.md#publication)。
 
-**对象变化**　D20 在当前表和非循环序列外增加 `object_state`。Trino 支持的受管表、列、schema、动态 catalog 变更在源端执行前持久化失效，D21 要求该操作失败时阻止相关 DDL。确定完成后注销或按新代次绑定，结果不明隔离并在重启后复核。外部变化、透传变更和数据重载受管理员冻结换代约束。关闭期间零访问，重新启用前核实数据源及代次。旧值可异步清理，不能删除防止旧批次复活的依据。见[逐项 DDL 设计](../phase1/design-v1.md#m21)。
+**对象变化**　D20 在当前表和非循环序列外增加 `object_state`。Trino 支持的受管表、列、schema、动态 catalog 变更在源端执行前持久化失效，D21 要求该操作失败时阻止相关 DDL。确定完成后注销或按新代次绑定，结果不明隔离并在重启后复核。外部变化、透传变更和数据重载受管理员冻结换代约束。关闭期间零访问，重新启用前核实数据源及代次。旧值可异步清理，不能删除防止旧批次复活的依据。见[逐项 DDL 设计](../aqp-desgin/design-v1.md#m21)。
+
+<a id="joint-lifecycle"></a>
+
+### 受管生命周期与反馈
+
+[联合决策 D27–D43](../aqp-desgin/decisions.md#joint-decisions) 在 `6236ac968ca4` 上复核。采用 [C3-S](../aqp-desgin/design-v1.md#state) 控制发送和发布，采用 [B+](../aqp-desgin/design-v1.md#contract) 处理业务 DDL 收尾。以下为目标链路。
+
+```mermaid
+flowchart TD
+    A["受信写入范围与实际路由"] --> L["Coordinator 唯一生命周期控制器 P / F / O"]
+    D["原生 DDL 预检查"] --> L
+    W["授权采集或刷新"] --> L
+    Q["查询重新绑定"] --> L
+    L -->|普通且无关，记在途| X["实际执行点"]
+    L -->|登记或整组前置失效| G[("PG 001 / 002")]
+    G -->|本次完整 Change| V["复核连接、端点及激活版本"]
+    V --> X
+    X --> N["原生结果及同步后置"]
+    N --> B["统计终态核实与保护交接"]
+    B --> G
+    B --> L
+    B --> U["Task 提示与服务端独立告警"]
+    L -->|准入| T["M22 核验版本后预留、发布或读取"]
+    T --> G
+    S["S1 封闭、排空、核实及重建"] --> L
+```
+
+1. **范围证明**　单活动 Coordinator 把管理员版本清单、PG 完整快照和当前激活路由交叉核对。P 覆盖受保护对象及临时保护，F 按唯一 ID 记录占用和未决，首次观察 O 可撤销。普通操作检查、撤销重叠观察、登记两端与发放资格在同一短锁内排序。范围未知禁止按无关放行。关闭入口零 PG 访问，启用时先排除可写旁路。
+2. **执行与收尾**　在控制事务中核对预期原绑定整组并换代。释放 PG 资源后，在 DBA 真实连接上核验最终目标。保留原生安全回调和查询终态。仅收尾未决时，共享原写截止时间，回执未知才允许至多一次独立整组读。先原子更新 P/F，再反馈与告警。不得补发业务 SQL。
+3. **采集和读取**　授权、对象解析与版本校验绑定同次资格，首次采集由观察转临时保护后登记。当前 PG 状态和本地准入缺一不可。D11 在原事务提交成功后再发布。已完成规划保留使用证据，新查询和重解析重新核实。行数与 NDV 共用同一有效批次，列变化使整表失效。
+4. **恢复**　同配置重建仍产生新激活标识。目录移除需核对内存与持久结果。重启先隔离，排空旧实例和两库旧操作，核实范围并重建索引。缺证时冻结、人工核实、必要时整范围换代。首版复用现有四态，不引入额外持久日志或跨库事务。
 
 **规划读取**　原生 [TableStatistics](../../core/trino-main/src/main/java/io/trino/metadata/MetadataManager.java#L560)、托管版本、实际值及策略分别记录。D5 在查询内固定合格结果或回退，重新解析对象不能沿用失效绑定。阶段 1 暂不引入 SEP 的跨查询缓存，先证明刷新后的首次独立查询可取得正确版本。[扫描规则](../../core/trino-main/src/main/java/io/trino/cost/TableScanStatsRule.java#L57)可优先使用预计算值，需追到下推前的实际采用节点。[SHOW STATS](../../core/trino-main/src/main/java/io/trino/sql/rewrite/ShowStatsRewrite.java#L154) 仅作交叉核对。
 
@@ -198,17 +229,19 @@ TASK 调度期间保留每个逻辑分区最终被接受的成功 attempt，以�
 
 ### 阶段 1　先在 MySQL 打通一张表
 
+按 [D43](../aqp-desgin/decisions.md#d43) 在原分支先后迭代 1.1、1.2。分别验收合入后执行联合回归，核对 1.3 新起点。旧验收保留，各次交付及跨验收点另行确认。
+
 | 编号及交付 | 直接依赖 | 本次验证及通过条件 |
 | --- | --- | --- |
-| 1.1 统计对象与测试权限范围 | 0.1 | 用同一张表的两个受控身份验证管理员映射。同租户且有效范围相同时能匹配。跨租户、行过滤或列掩码改变可见数据、身份代理或源端身份不明、映射过期时，均拒用原记录。检查读取和缓存使用同一范围。本轮在 P1-01 原分支补验可信绑定、实际 JDBC 连接和新版范围键。 |
-| 1.2 PostgreSQL 发布一份表行数<a id="step-1-2"></a> | 1.1 | 对独立统计库写入一份已知行数并回读版本。分别重试、注入发布失败、让旧采集晚完成。读者始终看到最新一份完整且适用的发布。仅建托管统计所需记录。本轮在 P1-02 原分支接收 1.1 的可信绑定，增加对象失效和并发发布保护。 |
-| 1.3 MySQL 托管表过程采集行数 | 1.1、1.2 两项改造均已合入 `develop` | 第一验收点联调双层开关、固定身份、真实 DDL 及并发保护。第二验收点用 `experimental_mode => 'ROW_COUNT'` 在真实表采集，核对独立 `COUNT(*)`、撤权、事务、取消及资源释放 |
-| 1.4 在扫描估计中接入方案 1 | 1.3 | 复核 SEP 选源证据，以 D26 项目策略只对表行数验证读取、权限和来源。用受控缺项证明可补值，用原生已知值和合法的零证明保留原生。统计库超时或范围不符时，查询按原生路径完成。按[读取保护验收](../phase1/acceptance.md#planning-reads)验证查询级截止时间、连接管理、取消与回收，记录规划开销。 |
+| 1.1 统计对象与测试权限范围 | 0.1 | 用同一张表的两个受控身份验证管理员映射。同租户且有效范围相同时能匹配。跨租户、行过滤或列掩码改变可见数据、身份代理或源端身份不明、映射过期时，均拒用原记录。检查读取和缓存使用同一范围。在原有身份、扫描连接和 K V2 上增加可信范围、别名及 DDL 实际目标约束。 |
+| 1.2 PostgreSQL 发布一份表行数<a id="step-1-2"></a> | 1.1 | 对独立统计库写入一份已知行数并回读版本。分别重试、注入发布失败、让旧采集晚完成。读者始终看到最新一份完整且适用的发布。仅建托管统计所需记录。在失效和发布保护上增加完整快照、在线登记、预期版本集合及有限整组复核。 |
+| 1.3 MySQL 托管表过程采集行数 | 两项增量按序合入、联合复验及新起点准入 | 第一验收点验证双开关、真实 DDL、B+ 和 S1，受控采集夹具只验竞态。确认后第二验收点以 `experimental_mode => 'ROW_COUNT'` 验证真实登记、刷新、聚合及事务后发布，三方核对行数及取消、撤权和资源释放。 |
+| 1.4 在扫描估计中接入方案 1 | 1.3 | 复核 SEP 选源证据，以 D26 项目策略只对表行数验证读取、权限和来源。用受控缺项证明可补值，用原生已知值和合法的零证明保留原生。统计库超时或范围不符时，查询按原生路径完成。按[读取保护验收](../aqp-desgin/acceptance.md#planning-reads)验证查询级截止时间、连接管理、取消与回收，记录规划开销。 |
 | 1.5 增加一个过滤列的去重值数 | 1.4 | 在原生确实缺该指标的 MySQL 列上显式执行 `ROW_COUNT_NDV`，用 `columns` 指定单列。与行数同版替换，重新只采行数不保留旧列组。下一条独立查询经 `SHOW STATS`、`EXPLAIN` 和执行结果验证补缺、扫描估计和正确性。近似去重按其估计口径核对。 |
 
 <a id="phase-1-gate"></a>
 
-**交付组织**　保留 1.1、1.2 原交付及验收记录。P1-01 改造通过验收并合入 `develop` 后，P1-02 从合入点继续改造，完成后独立报验和申请合入。核实集成结果后，从最新 `develop` 重新创建 P1-03 分支。1.3 仍分两个验收点，首轮经 P1-00 复核、负责人确认后再进入真实采集。五步、22 个模块和独立终验不变。详见[实施与交接](../phase1/implementation.md#iteration)。
+**交付组织**　保留 1.1、1.2 原交付及验收记录。P1-01 改造通过验收并合入 `develop` 后，P1-02 从合入点继续改造，完成后独立报验和申请合入。联合复验通过后，保护现有工作并从最新 `develop` 重新核对或重建 P1-03 分支。1.3 仍分两个验收点，首轮经 P1-00 复核、负责人确认后再进入真实采集。五步、22 个模块和独立终验不变。详见[实施与交接](../aqp-desgin/implementation.md#joint-order)。
 
 **阶段通过条件。** 维护身份能发布，业务身份在适用范围内能读到，不同权限的业务身份不能复用。MySQL 原生可能已提供表行数，因此行数用来证明采集发布，缺失的列指标用来证明托管统计进入业务规划。优化器保留原计划的样本也记录其来源和估计。[MySQL 原生缺统计测试](../../plugin/trino-mysql/src/test/java/io/trino/plugin/mysql/TestMySqlTableStatisticsMySql8Histograms.java#L88) · [Trino 扫描估计测试](../../core/trino-main/src/test/java/io/trino/cost/TestTableScanStatsRule.java)
 
